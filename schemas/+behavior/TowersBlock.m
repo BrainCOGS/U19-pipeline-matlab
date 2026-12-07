@@ -29,29 +29,33 @@ classdef TowersBlock < dj.Imported
             data_dir = fetch1(acquisition.SessionStarted & key, 'new_remote_path_behavior_file');
 
 
-            %Load behavioral file
+            % Errors are thrown, not printed, so populate returns the failed
+            % key and populate_tables reports it to Slack. The key is
+            % retried on the next populate.
+
+            %Load behavioral file. SessionBlock already read it, so a file
+            %that can't be opened now is an error.
             try
                 [~, data_dir] = lab.utils.get_path_from_official_dir(data_dir);
                 data = load(data_dir,'log');
                 log = data.log;
-                status = 1;
-            catch
-                disp(['Could not open behavioral file: ', data_dir])
-                status = 0;
+            catch err
+                throw(addCause(MException('behavior:TowersBlock:FileUnreadable', ...
+                    'Could not open behavioral file %s: %s', data_dir, err.message), err));
             end
-            if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(log, 'session')
-                        %Insert Blocks and trails from BehFile
-                        self.insertTowersBlockFromFile(key,log)
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
-                    end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
-                end
+
+            %Check if it is a real behavioral file
+            if ~isfield(log, 'session')
+                disp(['File does not match expected Towers behavioral file: ', data_dir])
+                return
+            end
+
+            %Insert Blocks and trails from BehFile
+            try
+                self.insertTowersBlockFromFile(key,log)
+            catch err
+                throw(addCause(MException('behavior:TowersBlock:InsertFailed', ...
+                    'Could not insert the blocks of %s: %s', data_dir, err.message), err));
             end
 
         end

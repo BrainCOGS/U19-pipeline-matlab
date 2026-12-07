@@ -35,17 +35,19 @@ classdef TowersSession < dj.Imported
                 status = 0;
             end
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(log, 'session')
-                        %Insert Blocks and trails from BehFile
+                %Check if it is a real behavioral file
+                if isfield(log, 'session')
+                    %Insert Blocks and trails from BehFile. Errors are
+                    %thrown, not printed, so populate returns the failed key
+                    %and populate_tables reports it to Slack.
+                    try
                         self.insertTowersSessionFromFile(key, log);
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                    catch err
+                        throw(addCause(MException('behavior:TowersSession:InsertFailed', ...
+                            'Could not insert the session of %s: %s', data_dir, err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    disp(['File does not match expected Towers behavioral file: ', data_dir])
                 end
             else
                 days_from_session = days(datetime('now') - datetime(key.session_date));
