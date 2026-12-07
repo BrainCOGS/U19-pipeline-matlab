@@ -48,6 +48,10 @@ if ~isfield(dj.config,'stores') || ~isfield(dj.config('stores'),'extstorage')
     dj_initial_conf()
 end
 
+% No database connection here: each copy script calls
+% connect_scheduled_task_db itself, so the noDB copy (which needs no
+% database) can still run when the connection fails.
+
 % Clear only this script's own temporaries. A bare `clearvars` would wipe the
 % entire caller workspace, because this is a script and shares the workspace
 % of whatever invoked it -- that silently destroyed variables the nightly

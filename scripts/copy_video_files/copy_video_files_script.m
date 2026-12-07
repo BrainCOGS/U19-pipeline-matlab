@@ -20,6 +20,10 @@ try
     log_scheduled_task_event(task_name, 'INFO', ...
         sprintf('rig=%s: starting video backup copy', rig));
 
+    % Connect as the rig tech account. The copy needs the database to find its
+    % sessions, so a failed connection ends the task.
+    connect_scheduled_task_db
+
     [final_status, msg] = copy_remote_video_files(rig);
     if ~final_status
         successful_task = 0;
@@ -61,8 +65,10 @@ if successful_task
         sprintf('rig=%s: video backup copy task completed successfully', rig));
 end
 
-action.RigsScheduledTaskRegistry.insert_rig_scheduled_task_registry(...
-    task_name, successful_task);
+% Never throws, so the error that stopped the task stays the last one logged.
+if ~record_scheduled_task_run(task_name, successful_task)
+    successful_task = 0;
+end
 
 % Propagate failure as a nonzero exit code so Task Scheduler's "Last Run
 % Result" / History reflect whether the task actually succeeded.
