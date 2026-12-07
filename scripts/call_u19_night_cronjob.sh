@@ -1,3 +1,7 @@
+#!/bin/bash
+CRON_JOB_NAME="call_u19_night_cronjob.sh"
+CRON_FAILURE_HELPER_DIR="/home/u19prod@pu.win.princeton.edu/Datajoint_projs/U19-pipeline_python/u19_pipeline/automatic_job"
+source "$CRON_FAILURE_HELPER_DIR/cron_failure_handler.sh"
 echo $(pwd)
 
 source /home/u19prod@pu.win.princeton.edu/.bashrc
