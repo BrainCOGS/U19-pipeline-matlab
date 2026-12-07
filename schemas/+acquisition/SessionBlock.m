@@ -14,18 +14,23 @@ classdef SessionBlock < dj.Imported
             
             [status, data] = lab.utils.read_behavior_file(key);
             if status
-                try
-                    %Check if it is a real behavioral file
-                    log = data.log;
-                    if isfield(log, 'session')
-                        %Insert Blocks and trails from BehFile
-                        self.insertSessionBlockFromFile(key,log)
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                %Check if it is a real behavioral file (the key source has
+                %every task's sessions)
+                if isfield(data, 'log') && isfield(data.log, 'session')
+                    %Insert Blocks and trails from BehFile. Errors are
+                    %thrown, not printed, so populate returns the failed key
+                    %and populate_tables reports it to Slack.
+                    try
+                        self.insertSessionBlockFromFile(key, data.log)
+                    catch err
+                        throw(addCause(MException('acquisition:SessionBlock:InsertFailed', ...
+                            'Could not insert the blocks of session %s %s #%d: %s', ...
+                            key.subject_fullname, key.session_date, key.session_number, ...
+                            err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    fprintf('No Towers blocks in the behavioral file of session %s %s #%d\n', ...
+                        key.subject_fullname, key.session_date, key.session_number)
                 end
             else
                 days_from_session = days(datetime('now') - datetime(key.session_date));

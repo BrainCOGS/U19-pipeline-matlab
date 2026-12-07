@@ -1,0 +1,208 @@
+function sent = report_populate_errors(results, varargin)
+% REPORT_POPULATE_ERRORS Send populate_tables' failures to Slack.
+%
+%   sent = report_populate_errors(results, ...)
+%
+%   results comes from populate_and_collect_errors / add_populate_failure.
+%   The message lists, per step, how many keys failed and the most common
+%   errors, each with an example key. The summary is also printed for the
+%   cron log.
+%
+%   populate_tables runs every hour and retries failed keys each run, so the
+%   same failing steps are reported at most once every 'repeat_hours'. A step
+%   that starts failing is reported on the next run, and one message says when
+%   all failures have cleared.
+%
+%   Name-value options:
+%     'webhook_name'   lab.SlackWebhooks entry (default 'dev_notifications')
+%     'state_file'     remembers the last report between runs
+%                      (default <tempdir>/u19_populate_errors_last_report.mat)
+%     'repeat_hours'   hours before the same failing steps are sent again (24)
+%     'mention_users'  Slack ids to mention (default: the devs group)
+%     'slack_fn'       stand-in for send_slack_notification_rich, for tests
+%     'now'            the current time, for tests
+%
+%   Returns true when a message was sent. Never throws: a Slack failure is a
+%   warning, and the report is sent again on the next run.
+
+    p = inputParser;
+    addParameter(p, 'webhook_name', 'dev_notifications', @ischar);
+    addParameter(p, 'state_file', ...
+        fullfile(tempdir, 'u19_populate_errors_last_report.mat'), @ischar);
+    addParameter(p, 'repeat_hours', 24, @isnumeric);
+    addParameter(p, 'mention_users', [], @(x) isempty(x) || iscell(x));
+    addParameter(p, 'slack_fn', @send_slack_notification_rich, ...
+        @(f) isa(f, 'function_handle'));
+    addParameter(p, 'now', datetime('now'), @(t) isa(t, 'datetime'));
+    parse(p, varargin{:});
+    opt = p.Results;
+
+    sent = false;
+    steps = sort({results.step});
+    last = read_state(opt.state_file);
+
+    if isempty(results)
+        fprintf('populate_tables: no populate errors\n');
+        if ~isempty(last) && ~isempty(last.steps)
+            text = sprintf('All tables populated without errors. Failing before: %s.', ...
+                strjoin(last.steps, ', '));
+            sent = send(opt, {}, 'title', 'populate_tables errors cleared', ...
+                'text', text, 'emoji', ':white_check_mark:');
+        end
+        if sent
+            write_state(opt.state_file, {}, opt.now);
+        end
+        return
+    end
+
+    n_failed = sum(arrayfun(@(r) numel(r.errors), results));
+    text = sprintf(['%d failure(s) in %d step(s) of populate_tables on %s. ' ...
+        'Failed keys are retried every run; the same failing steps are ' ...
+        'reported again after %g hours.'], ...
+        n_failed, numel(results), host_name(), opt.repeat_hours);
+    sections = arrayfun(@step_section, results, 'UniformOutput', false);
+    fprintf('%s\n', text);
+    for i = 1:numel(sections)
+        fprintf('%s\n%s\n', sections{i}.title, sections{i}.text);
+    end
+
+    if ~isempty(last) && isequal(last.steps, steps) && ...
+            hours(opt.now - last.sent_at) < opt.repeat_hours
+        fprintf('Same failing steps as the report sent at %s; not sent again.\n', ...
+            char(last.sent_at));
+        return
+    end
+
+    mention_users = opt.mention_users;
+    if isempty(mention_users)
+        mention_users = devs_group();
+    end
+    sent = send(opt, mention_users, 'title', 'populate_tables errors', ...
+        'text', text, 'sections', sections, 'emoji', ':x:');
+    if sent
+        write_state(opt.state_file, steps, opt.now);
+    end
+end
+
+
+function ok = send(opt, mention_users, varargin)
+    try
+        opt.slack_fn(opt.webhook_name, varargin{:}, 'mention_users', mention_users);
+        ok = true;
+    catch err
+        warning('report_populate_errors:SlackFailed', ...
+            'Could not send the populate errors to Slack: %s', err.message);
+        ok = false;
+    end
+end
+
+
+function section = step_section(result)
+% "<step>: N failed" with the most common errors and an example key each.
+    MAX_GROUPS = 3;
+    MAX_MESSAGE = 400;
+    errors = result.errors;
+    n = numel(errors);
+    roots = arrayfun(@root_message, errors, 'UniformOutput', false);
+    [groups, first, idx] = unique(roots, 'stable');
+    counts = accumarray(idx(:), 1);
+    [counts, order] = sort(counts, 'descend');
+
+    lines = {};
+    for g = 1:min(MAX_GROUPS, numel(groups))
+        k = first(order(g));
+        line = sprintf('- %dx %s', counts(g), ...
+            slack_escape(truncate(errors(k).message, MAX_MESSAGE)));
+        if numel(result.keys) >= k
+            line = sprintf('%s\n      _e.g._ %s', line, slack_escape(key_text(result.keys(k))));
+        end
+        lines{end+1} = line; %#ok<AGROW>
+    end
+    if numel(groups) > MAX_GROUPS
+        lines{end+1} = sprintf('_... and %d other errors_', numel(groups) - MAX_GROUPS);
+    end
+    section.title = sprintf('%s: %d failed', result.step, n);
+    section.text = truncate(strjoin(lines, newline), 2900);
+end
+
+
+function msg = root_message(err)
+% Errors with the same root cause are grouped even if their keys differ.
+    while ~isempty(err.cause)
+        err = err.cause{1};
+    end
+    msg = err.message;
+end
+
+
+function txt = key_text(key)
+    fields = fieldnames(key);
+    parts = cell(1, numel(fields));
+    for i = 1:numel(fields)
+        value = key.(fields{i});
+        if isnumeric(value) || islogical(value)
+            value = num2str(value);
+        end
+        parts{i} = sprintf('%s=%s', fields{i}, char(string(value)));
+    end
+    txt = strjoin(parts, ', ');
+end
+
+
+function s = truncate(s, n)
+    if numel(s) > n
+        s = [s(1:n-3) '...'];
+    end
+end
+
+
+function s = slack_escape(s)
+    s = strrep(s, '&', '&amp;');
+    s = strrep(s, '<', '&lt;');
+    s = strrep(s, '>', '&gt;');
+end
+
+
+function name = host_name()
+    [status, name] = system('hostname');
+    name = strtrim(name);
+    if status ~= 0 || isempty(name)
+        name = 'unknown host';
+    end
+end
+
+
+function ids = devs_group()
+    ids = {};
+    try
+        ids = {fetch1(lab.SlackGroups & 'group_name="devs"', 'group_id')};
+    catch
+        % Send without the mention.
+    end
+end
+
+
+function state = read_state(state_file)
+    state = [];
+    try
+        if exist(state_file, 'file')
+            data = load(state_file, 'state');
+            state = data.state;
+        end
+    catch err
+        warning('report_populate_errors:StateUnreadable', ...
+            'Could not read %s: %s', state_file, err.message);
+    end
+end
+
+
+function write_state(state_file, steps, sent_at)
+    state.steps = steps;
+    state.sent_at = sent_at;
+    try
+        save(state_file, 'state');
+    catch err
+        warning('report_populate_errors:StateNotSaved', ...
+            'Could not save %s: %s', state_file, err.message);
+    end
+end

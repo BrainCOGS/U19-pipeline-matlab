@@ -87,6 +87,22 @@ send_slack_notification_rich('alerts', ...
     'mention_users', tech_ids);
 ```
 
+### `report_populate_errors.m`
+Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
+`dev_notifications` and mentions the devs group. Each step is collected with
+`populate_and_collect_errors` (tables) or `add_populate_failure` (other steps).
+The message gives each failing step's count, its most common errors, and an
+example key for each error. The same failing steps are sent again only after
+24 hours. A step that starts failing is sent on the next run. One message says
+when all failures have cleared. The last report is remembered in
+`<tempdir>/u19_populate_errors_last_report.mat`.
+
+```matlab
+populate_errors = add_populate_failure();
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersBlock');
+report_populate_errors(populate_errors);
+```
+
 ## Parameters Reference
 
 ### `send_slack_notification_rich` Parameters

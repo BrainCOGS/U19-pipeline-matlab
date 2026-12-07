@@ -6,67 +6,86 @@ addpath(genpath(repository_dir));
 
 connect_datajoint00
 
-reset_reweight_subjects();
+% Every step's failures are collected here and sent to Slack at the end
+% (report_populate_errors), so one failing table no longer stops the rest or
+% fails silently. Keys that failed are retried on the next run.
+populate_errors = add_populate_failure();
+
+try
+    reset_reweight_subjects();
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'reset_reweight_subjects', struct([]), err);
+end
 
 % Populate scheduling tables
-populate_schedule_for_tomorrow()
-populate_technician_schedule()
+try
+    populate_schedule_for_tomorrow()
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'populate_schedule_for_tomorrow', struct([]), err);
+end
+try
+    populate_technician_schedule()
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'populate_technician_schedule', struct([]), err);
+end
 
 try
     updateProtocolLevelTable;
     updateTrainingProfileProtocol;
-catch
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'updateProtocolLevelTable/updateTrainingProfileProtocol', struct([]), err);
 end
 
 % Populate behavior tables
-[keys_session, errors_session] = populate(acquisition.Session);
-[keys_session_block, errors_session_block] = populate(acquisition.SessionBlock);
-[keys_towers_session, errors_towers_session] = populate(behavior.TowersSession);
-[keys_block, errors_block] = populate(behavior.TowersBlock);
-[keys_spatialtimeblobs, errors_spatialtimeblobs] = populate(behavior.SpatialTimeBlobs);
+populate_errors = populate_and_collect_errors(populate_errors, 'acquisition.Session');
+populate_errors = populate_and_collect_errors(populate_errors, 'acquisition.SessionBlock');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSession');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersBlock');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.SpatialTimeBlobs');
 
 
 % Populate optogenetics tables
-sm = acquisition.SessionManipulation;
-ref_date = char(datetime(datetime('now') - days(14),'Format', 'uuuu-MM-dd'));
-query_sessions = ['session_date > "', ref_date, '"'];
-sm.ingest_previous_optogenetic_sessions(query_sessions);
+try
+    sm = acquisition.SessionManipulation;
+    ref_date = char(datetime(datetime('now') - days(14),'Format', 'uuuu-MM-dd'));
+    query_sessions = ['session_date > "', ref_date, '"'];
+    sm.ingest_previous_optogenetic_sessions(query_sessions);
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'ingest_previous_optogenetic_sessions', struct([]), err);
+end
 
-[keys_session_opto, errors_session_opto] = populate(optogenetics.OptogeneticSession);
+populate_errors = populate_and_collect_errors(populate_errors, 'optogenetics.OptogeneticSession');
 
 %Populate all corresponding subtasks tables
 try
     ingest_subtasks()
-catch
-
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'ingest_subtasks', struct([]), err);
 end
 
 % Populate pupillometry tables
-[keys_session_pupil, errors_session_pupil] = populate(pupillometry.PupillometrySession);
-[keys_session_pupilsync, errors_session_pupilsync] = populate(pupillometry.PupillometrySyncBehavior);
+populate_errors = populate_and_collect_errors(populate_errors, 'pupillometry.PupillometrySession');
+populate_errors = populate_and_collect_errors(populate_errors, 'pupillometry.PupillometrySyncBehavior');
 
 %Populate posture_tracking tables
-[keys_session_pt, errors_session_pt] = populate(posture_tracking.PostureTrackingSession);
-[keys_session_ptsync, errors_session_ptsync] = populate(posture_tracking.PostureTrackingSyncBehavior);
+populate_errors = populate_and_collect_errors(populate_errors, 'posture_tracking.PostureTrackingSession');
+populate_errors = populate_and_collect_errors(populate_errors, 'posture_tracking.PostureTrackingSyncBehavior');
 
 % Ingest PupillometrySessionModel and PupillometrySessionModelData tables
 try
     ingest_pupillometry_sessions
-catch
-
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'ingest_pupillometry_sessions', struct([]), err);
 end
 
 %SyncImagingBehavior done here
-try
-     [keys_syncimaging, errors_syncimaging] = populate(imaging_pipeline.SyncImagingBehavior);
-catch
-
-end
+populate_errors = populate_and_collect_errors(populate_errors, 'imaging_pipeline.SyncImagingBehavior');
 
 
 % Populate psychometric tables
-[keys_session_psych, errors_session_psych] = populate(behavior.TowersSessionPsych);
-[keys_subject_psych, errors_subject_psych] = populate(behavior.TowersSubjectCumulativePsych);
-[keys_psych_level, errors_psych_level] = populate(behavior.TowersSubjectCumulativePsychLevel);
-[keys_psych_task, errors_psych_task] = populate(behavior.TowersSessionPsychTask);
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSessionPsych');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSubjectCumulativePsych');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSubjectCumulativePsychLevel');
+populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSessionPsychTask');
 
+report_populate_errors(populate_errors);
