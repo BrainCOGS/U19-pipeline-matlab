@@ -10,11 +10,15 @@ function notify_scheduled_task_failure(task_name, rig, message, varargin)
 %       'webhook_name' - lab.SlackWebhooks entry to post to
 %                        (default: 'dev_notifications')
 %       'error_info'   - struct with .message/.stack (from a caught MException)
+%       'slack_fn'     - function that sends the alert, called like
+%                        send_slack_notification_rich (default). For tests.
 %
 % This both writes the failure to the scheduled-task log / Windows Event
 % Viewer (via log_scheduled_task_event) and posts a Slack notification (via
 % send_slack_notification_rich), so a failure is never silent even if one of
-% the two channels is unavailable.
+% the two channels is unavailable. The Slack alert is skipped, with a logged
+% warning, when the task has not connected (scheduled_task_db_connected):
+% its webhook lookup needs the database.
 %
 % Example:
 %   notify_scheduled_task_failure('copy_Video_Files', RigParameters.rig, msg)
@@ -22,13 +26,22 @@ function notify_scheduled_task_failure(task_name, rig, message, varargin)
     p = inputParser;
     addParameter(p, 'webhook_name', 'dev_notifications', @ischar);
     addParameter(p, 'error_info', struct(), @isstruct);
+    addParameter(p, 'slack_fn', @send_slack_notification_rich, ...
+        @(x) isa(x, 'function_handle'));
     parse(p, varargin{:});
 
     log_scheduled_task_event(task_name, 'ERROR', ...
         sprintf('rig=%s: %s', rig, message));
 
+    if ~scheduled_task_db_connected()
+        log_scheduled_task_event(task_name, 'WARNING', sprintf( ...
+            ['rig=%s: Slack alert not sent: no database connection to read ' ...
+             'the webhook from lab.SlackWebhooks'], rig));
+        return;
+    end
+
     try
-        send_slack_notification_rich(p.Results.webhook_name, ...
+        p.Results.slack_fn(p.Results.webhook_name, ...
             'title', sprintf('Scheduled Task Failed: %s', task_name), ...
             'text', message, ...
             'fields', {struct('title', 'Rig', 'value', rig), ...

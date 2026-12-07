@@ -20,6 +20,18 @@ try
     log_scheduled_task_event(task_name, 'INFO', ...
         sprintf('rig=%s: starting noDB backup copy', rig));
 
+    % Connect as the rig tech account for the registry row at the end. The
+    % copy needs no database, so a failed connection is reported and the
+    % files are copied anyway.
+    try
+        connect_scheduled_task_db
+    catch connect_err
+        successful_task = 0;
+        notify_scheduled_task_failure(task_name, rig, ...
+            sprintf('Database connection failed; copying noDB files anyway: %s', ...
+                connect_err.message));
+    end
+
     [status, msg] = copy_noDB_backup_files();
     if ~status
         successful_task = 0;
@@ -51,8 +63,10 @@ if successful_task
         sprintf('rig=%s: noDB backup copy task completed successfully', rig));
 end
 
-action.RigsScheduledTaskRegistry.insert_rig_scheduled_task_registry(...
-    task_name, successful_task);
+% Never throws, so the error that stopped the task stays the last one logged.
+if ~record_scheduled_task_run(task_name, successful_task)
+    successful_task = 0;
+end
 
 % Propagate failure as a nonzero exit code so Task Scheduler's "Last Run
 % Result" / History reflect whether the task actually succeeded.
