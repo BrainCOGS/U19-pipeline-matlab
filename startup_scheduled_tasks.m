@@ -9,7 +9,7 @@ for i=1:length(projects_update)
 
     if ~exist(project_path,'dir')
         error([project_path ...
-            ' directory does not exist, please downlowad repository'])
+            ' directory does not exist, please download the repository'])
     else
         cd(project_path);
         addpath(genpath(project_path));
