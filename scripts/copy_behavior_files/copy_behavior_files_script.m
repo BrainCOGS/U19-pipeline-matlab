@@ -24,7 +24,14 @@ try
     % sessions, so a failed connection ends the task.
     connect_scheduled_task_db
 
-    [final_status, msg] = copy_remote_behavior_files(rig);
+    [final_status, msg, missing_files] = copy_remote_behavior_files(rig);
+    if ~isempty(missing_files)
+        % Not an error for the task: the file may be saved somewhere else.
+        % populate_tables alerts about sessions without records after 3 days.
+        log_scheduled_task_event(task_name, 'WARNING', sprintf( ...
+            'rig=%s: no behavior file on the rig or on cup for %s', rig, ...
+            strrep(collate_messages(missing_files, 10), 'failure(s)', 'session(s)')));
+    end
     if ~final_status
         successful_task = 0;
         notify_scheduled_task_failure(task_name, rig, ...

@@ -44,15 +44,13 @@ classdef Session < dj.Imported
                     disp(err.message)
                     sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
                 end
-                
-                
-            else
-                days_from_session = days(datetime('now') - datetime(key.session_date));
-                if days_from_session > 3
-                    update(acquisition.SessionStarted & key, 'invalid_session', 1);
-                end
             end
-            
+            % A file that can't be read yet is usually still being copied
+            % from the rig, so the session is tried again on the next run.
+            % It is not marked invalid: find_sessions_missing_records lists
+            % sessions still without records after 3 days, and someone
+            % decides whether they are invalid.
+
         end
     end
  

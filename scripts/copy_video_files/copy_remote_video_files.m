@@ -23,10 +23,10 @@ else
 end
 
 final_status = 1;
-msg = '';
+failures = {};
 % For each of the sessions copy corresponding files
 for i=1:length(session_info)
-    
+
     % Check if local file exists
     if isfile(session_info(i).local_path_video_file)
         new_video_file = fullfile(raw_dir, session_info(i).remote_path_video_file);
@@ -35,8 +35,12 @@ for i=1:length(session_info)
         % Report when something happened while copying files
         if ~status
             final_status = 0;
-            msg = this_msg;
+            failures{end+1} = sprintf('%s: %s', session_info(i).local_path_video_file, ...
+                strtrim(this_msg)); %#ok<AGROW>
         end
     end
-    
+
 end
+
+% Every failed copy in one message, not only the last one
+msg = collate_messages(failures, 10);

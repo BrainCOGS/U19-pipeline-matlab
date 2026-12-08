@@ -1,0 +1,170 @@
+function sent = report_sessions_missing_records(missing, varargin)
+% REPORT_SESSIONS_MISSING_RECORDS Send one Slack alert listing the sessions
+% that still lack pipeline records (find_sessions_missing_records).
+%
+%   sent = report_sessions_missing_records(missing, ...)
+%
+%   One message, one section per rig (most sessions first): how many sessions,
+%   their dates, how many have no behavior file on cup (the rig's copy job)
+%   versus a file on cup that wasn't ingested (populate), and a few examples.
+%
+%   populate_tables calls this every run. A message is sent when a session
+%   appears that the last message didn't list, or after 'repeat_hours' if
+%   sessions are still missing. Sessions being ingested (fewer missing) send
+%   nothing. One message says when all sessions have their records.
+%
+%   Name-value options:
+%     'webhook_name'   lab.SlackWebhooks entry
+%                      (default 'automation_pipeline_error_notification')
+%     'state_file'     remembers the last message between runs
+%                      (default <tempdir>/u19_sessions_missing_records.mat)
+%     'repeat_hours'   hours before the same sessions are sent again (24)
+%     'min_age_days'   only for the message text (3)
+%     'mention_users'  Slack ids to mention (default none)
+%     'slack_fn'       stand-in for send_slack_notification_rich, for tests
+%     'now'            the current time, for tests
+%
+%   Returns true when a message was sent. Never throws: a Slack failure is a
+%   warning, and the message is sent again on the next run.
+
+    p = inputParser;
+    addParameter(p, 'webhook_name', 'automation_pipeline_error_notification', @ischar);
+    addParameter(p, 'state_file', ...
+        fullfile(tempdir, 'u19_sessions_missing_records.mat'), @ischar);
+    addParameter(p, 'repeat_hours', 24, @isnumeric);
+    addParameter(p, 'min_age_days', 3, @isnumeric);
+    addParameter(p, 'mention_users', {}, @iscell);
+    addParameter(p, 'slack_fn', @send_slack_notification_rich, ...
+        @(f) isa(f, 'function_handle'));
+    addParameter(p, 'now', datetime('now'), @(t) isa(t, 'datetime'));
+    parse(p, varargin{:});
+    opt = p.Results;
+
+    sent = false;
+    ids = arrayfun(@session_id, missing, 'UniformOutput', false);
+    last = read_state(opt.state_file);
+
+    if isempty(missing)
+        fprintf('No sessions missing records\n');
+        if ~isempty(last) && ~isempty(last.ids)
+            sent = send(opt, 'title', 'Sessions caught up', 'emoji', ':white_check_mark:', ...
+                'text', sprintf('All %d session(s) from the last alert have their records now.', ...
+                    numel(last.ids)));
+            if sent
+                write_state(opt.state_file, {}, opt.now);
+            end
+        end
+        return
+    end
+
+    text = sprintf(['%d session(s) are missing pipeline records more than %d days ' ...
+        'after they ran. They are not flagged automatically: fix the copy or ' ...
+        'ingestion, or set invalid_session / is_bad_session by hand if a session ' ...
+        'really is bad. Sent again after %g hours if still missing.'], ...
+        numel(missing), opt.min_age_days, opt.repeat_hours);
+    sections = rig_sections(missing);
+    fprintf('%s\n', text);
+    for i = 1:numel(sections)
+        fprintf('%s\n%s\n', sections{i}.title, sections{i}.text);
+    end
+
+    if ~isempty(last) && all(ismember(ids, last.ids)) && ...
+            hours(opt.now - last.sent_at) < opt.repeat_hours
+        fprintf('No session beyond the alert sent at %s; not sent again.\n', char(last.sent_at));
+        return
+    end
+
+    sent = send(opt, 'title', 'Sessions missing records', 'emoji', ':warning:', ...
+        'text', text, 'sections', sections, 'mention_users', opt.mention_users);
+    if sent
+        write_state(opt.state_file, ids, opt.now);
+    end
+end
+
+
+function ok = send(opt, varargin)
+    try
+        opt.slack_fn(opt.webhook_name, varargin{:});
+        ok = true;
+    catch err
+        warning('report_sessions_missing_records:SlackFailed', ...
+            'Could not send the sessions missing records to Slack: %s', err.message);
+        ok = false;
+    end
+end
+
+
+function sections = rig_sections(missing)
+    MAX_RIGS = 20;
+    MAX_EXAMPLES = 5;
+    rigs = {missing.session_location};
+    [names, ~, idx] = unique(rigs);
+    counts = accumarray(idx(:), 1);
+    [counts, order] = sort(counts, 'descend');
+
+    sections = {};
+    for r = 1:min(MAX_RIGS, numel(names))
+        rows = missing(idx == order(r));
+        dates = sort({rows.session_date});
+        on_cup = [rows.file_on_cup];
+        lines = {sprintf('behavior file not on cup: %d | on cup but not ingested: %d', ...
+            sum(on_cup == 0), sum(on_cup == 1))};
+        n_unknown = sum(isnan(on_cup));
+        if n_unknown > 0
+            lines{1} = sprintf('%s | path unknown: %d', lines{1}, n_unknown);
+        end
+        n_unfinished = sum([rows.is_finished] == 0);
+        if n_unfinished > 0
+            lines{1} = sprintf('%s | unfinished: %d', lines{1}, n_unfinished);
+        end
+        [~, newest_first] = sort({rows.session_date});
+        rows = rows(fliplr(newest_first));
+        for i = 1:min(MAX_EXAMPLES, numel(rows))
+            lines{end+1} = sprintf('- %s %s #%d: no %s', rows(i).subject_fullname, ...
+                rows(i).session_date, rows(i).session_number, rows(i).missing_table); %#ok<AGROW>
+        end
+        if numel(rows) > MAX_EXAMPLES
+            lines{end+1} = sprintf('_... and %d more_', numel(rows) - MAX_EXAMPLES); %#ok<AGROW>
+        end
+        sections{end+1} = struct( ...
+            'title', sprintf('%s: %d session(s), %s to %s', names{order(r)}, counts(r), ...
+                dates{1}, dates{end}), ...
+            'text', strjoin(lines, newline)); %#ok<AGROW>
+    end
+    if numel(names) > MAX_RIGS
+        sections{end+1} = struct('title', '', 'text', ...
+            sprintf('_... and %d more rigs_', numel(names) - MAX_RIGS));
+    end
+end
+
+
+function id = session_id(row)
+    id = sprintf('%s|%s|%d|%s', row.subject_fullname, row.session_date, ...
+        row.session_number, row.missing_table);
+end
+
+
+function state = read_state(state_file)
+    state = [];
+    try
+        if exist(state_file, 'file')
+            data = load(state_file, 'state');
+            state = data.state;
+        end
+    catch err
+        warning('report_sessions_missing_records:StateUnreadable', ...
+            'Could not read %s: %s', state_file, err.message);
+    end
+end
+
+
+function write_state(state_file, ids, sent_at)
+    state.ids = ids;
+    state.sent_at = sent_at;
+    try
+        save(state_file, 'state');
+    catch err
+        warning('report_sessions_missing_records:StateNotSaved', ...
+            'Could not save %s: %s', state_file, err.message);
+    end
+end

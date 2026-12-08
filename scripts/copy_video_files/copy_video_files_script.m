@@ -24,24 +24,21 @@ try
     % sessions, so a failed connection ends the task.
     connect_scheduled_task_db
 
-    [final_status, msg] = copy_remote_video_files(rig);
-    if ~final_status
-        successful_task = 0;
-        notify_scheduled_task_failure(task_name, rig, ...
-            sprintf('copy_remote_video_files failed: %s', msg));
-    else
-        log_scheduled_task_event(task_name, 'INFO', ...
-            sprintf('rig=%s: copy_remote_video_files completed successfully', rig));
+    % Both video types are copied first and their failures sent in one alert.
+    copy_failures = {};
+    for video_type = {'pupillometry', 'posture_tracking'}
+        [final_status, msg] = copy_remote_video_files(rig, video_type{1});
+        if ~final_status
+            copy_failures{end+1} = sprintf('*%s*: %s', video_type{1}, msg); %#ok<SAGROW>
+        else
+            log_scheduled_task_event(task_name, 'INFO', sprintf( ...
+                'rig=%s: copy_remote_video_files (%s) completed successfully', rig, video_type{1}));
+        end
     end
-
-    [final_status, msg] = copy_remote_video_files(rig, 'posture_tracking');
-    if ~final_status
+    if ~isempty(copy_failures)
         successful_task = 0;
-        notify_scheduled_task_failure(task_name, rig, ...
-            sprintf('copy_remote_video_files (posture_tracking) failed: %s', msg));
-    else
-        log_scheduled_task_event(task_name, 'INFO', ...
-            sprintf('rig=%s: copy_remote_video_files (posture_tracking) completed successfully', rig));
+        notify_scheduled_task_failure(task_name, rig, sprintf( ...
+            'copy_remote_video_files failed:\n%s', strjoin(copy_failures, newline)));
     end
 catch err
     successful_task = 0;

@@ -103,6 +103,29 @@ populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersB
 report_populate_errors(populate_errors);
 ```
 
+### `report_sessions_missing_records.m`
+`scripts/populate_tables.m` also sends one message to
+`automation_pipeline_error_notification` listing the sessions that still lack
+records 3 days after they ran (`find_sessions_missing_records`): no
+`acquisition.Session`, `acquisition.SessionBlock`, `behavior.TowersSession` or
+`behavior.TowersBlock`. Each rig gets one section with how many sessions have no
+behavior file on cup (the rig's copy job) and how many have a file that wasn't
+ingested, plus a few examples. The pipeline no longer sets `is_bad_session` or
+`invalid_session` when a file is missing; someone decides from this message.
+The message is sent again when a new session appears or after 24 hours.
+Sessions being ingested send nothing; one message says when all have caught up.
+The last message is remembered in `<tempdir>/u19_sessions_missing_records.mat`.
+
+```matlab
+report_sessions_missing_records(find_sessions_missing_records());
+```
+
+### `collate_messages.m`
+Joins many failures into one alert's text (`N failure(s):` and one line each, the
+rest counted), so a job that fails many times sends one message that names
+every failure. The nightly behavior and video copy jobs use it; the video job
+sends one alert for both video types.
+
 ## Parameters Reference
 
 ### `send_slack_notification_rich` Parameters
