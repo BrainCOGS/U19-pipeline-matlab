@@ -170,5 +170,32 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
                 sprintf('Copy scripts share task names: %s', strjoin(names, ', ')));
         end
 
+        function testCronWrapperPausesErrorTrapForStartupFiles(testCase)
+        % call_u19_night_cronjob.sh sources the Python repo's
+        % cron_failure_handler.sh (set -E -e plus an ERR trap). A harmless
+        % nonzero status in u19prod's .bashrc (`killall ssh-agent` with no
+        % agent running) then aborted the nightly populate, so the startup
+        % files must be sourced between cron_failure_pause and
+        % cron_failure_resume (U19-pipeline-matlab#88).
+            lines = TestScheduledTaskScripts.read_lines( ...
+                fullfile('scripts', 'call_u19_night_cronjob.sh'));
+            handler = TestScheduledTaskScripts.find_line(lines, '^source .*cron_failure_handler\.sh');
+            pause = TestScheduledTaskScripts.find_line(lines, '^cron_failure_pause\s*$');
+            resume = TestScheduledTaskScripts.find_line(lines, '^cron_failure_resume\s*$');
+            testCase.assertNotEmpty(handler, 'The wrapper no longer sources cron_failure_handler.sh.');
+            testCase.assertNotEmpty(pause, 'The wrapper never calls cron_failure_pause.');
+            testCase.assertNotEmpty(resume, 'The wrapper never calls cron_failure_resume.');
+            testCase.verifyLessThan(handler, pause);
+            testCase.verifyLessThan(pause, resume);
+            hits = regexp(lines, '^\s*(source|\.)\s+\S*\.bash(rc|_profile)', 'once');
+            startup = find(~cellfun(@isempty, hits));
+            testCase.verifyNumElements(startup, 2);
+            for i = startup
+                testCase.verifyTrue(pause < i && i < resume, sprintf( ...
+                    ['call_u19_night_cronjob.sh line %d sources a startup file ' ...
+                     'while the cron failure trap is active.'], i));
+            end
+        end
+
     end
 end
