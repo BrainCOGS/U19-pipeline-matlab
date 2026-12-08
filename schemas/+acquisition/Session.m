@@ -24,14 +24,12 @@ classdef Session < dj.Imported
     properties
         % Sessions without a readable file are retried every run instead of
         % being marked invalid, and find_sessions_missing_records keeps
-        % reporting them until they are ingested or flagged by hand. Only
-        % Towers sessions: makeTuples reads Towers files only. Unfinished
-        % sessions (mostly runs aborted before a file was saved, which the
-        % alert leaves out) are retried for 60 days only. The date is
-        % computed by the database on each query, so it never goes stale.
+        % reporting them until they are ingested or flagged by hand. Every
+        % task: any ViRMEn file with log.session is ingested (AirPuffs and
+        % LinearTrack sessions were). Unfinished sessions are retried for
+        % 60 days only (lab.utils.session_retry_window).
         keySource =  acquisition.SessionStarted & struct('invalid_session', 0) & ...
-            struct('task', 'Towers') & ...
-            '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)';
+            lab.utils.session_retry_window();
     end
  
     methods(Access=protected)
@@ -41,18 +39,23 @@ classdef Session < dj.Imported
             [status, data] = lab.utils.read_behavior_file(key);
             
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(data,'log') && isfield(data.log, 'session')
-                        log = data.log;
-                        self.insertSessionFromFile_Towers(key, log);
-                    else
-                        fprintf('File does not match expected Towers behavioral file: %s %s #%d\n', ...
-                            key.subject_fullname, key.session_date, key.session_number);
+                %Check if it is a real behavioral file
+                if isfield(data,'log') && isfield(data.log, 'session')
+                    %Errors are thrown, not printed, so populate returns the
+                    %failed key and populate_tables reports it to Slack. The
+                    %transaction is rolled back, so no half-inserted session
+                    %is left behind.
+                    try
+                        self.insertSessionFromFile_Towers(key, data.log);
+                    catch err
+                        throw(addCause(MException('acquisition:Session:InsertFailed', ...
+                            'Could not insert session %s %s #%d: %s', ...
+                            key.subject_fullname, key.session_date, key.session_number, ...
+                            err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    fprintf('File does not match expected Towers behavioral file: %s %s #%d\n', ...
+                        key.subject_fullname, key.session_date, key.session_number);
                 end
             end
             % A file that can't be read yet is usually still being copied

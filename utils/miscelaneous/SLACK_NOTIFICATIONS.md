@@ -106,18 +106,22 @@ report_populate_errors(populate_errors);
 ### `report_sessions_missing_records.m`
 `scripts/populate_tables.m` also sends one message to
 `automation_pipeline_error_notification` listing the sessions that still lack
-records 3 days after they ran (`find_sessions_missing_records`): no
-`acquisition.Session`, `acquisition.SessionBlock`, `behavior.TowersSession` or
-`behavior.TowersBlock`. Each rig gets one section with how many sessions have no
+records at least 3 days after they ran (`find_sessions_missing_records`): no
+`acquisition.Session` (any task), `acquisition.SessionBlock`,
+`behavior.TowersSession` or a good block in `behavior.TowersBlock`. Each rig
+gets one section with how many sessions have no
 behavior file on cup (the rig's copy job) and how many have a file that wasn't
 ingested, plus a few examples. The pipeline no longer sets `is_bad_session` or
-`invalid_session` when a file is missing; someone decides from this message.
+`invalid_session` when a file is missing; someone decides from this message,
+and flagging a session either way takes it out of the next one.
 The message is sent again when a new session appears, or on the next calendar
 day while sessions are still missing (days, not 24 hours, because the nightly
 run ends at a different time each night). Sessions being ingested send nothing;
 one message says when the list is empty. Unfinished sessions with no file on cup
-(runs aborted before a file was saved) are left out. There is no age limit: a session the pipeline
-keeps retrying stays in the message until it is ingested or flagged by hand.
+(runs aborted before a file was saved) are left out. The message lists exactly
+the sessions the pipeline keeps retrying (`lab.utils.session_retry_window`):
+finished sessions of any age, so one stays in the message until it is ingested
+or flagged by hand, and unfinished ones for 60 days.
 The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
 (MATLAB's settings folder, which survives reboots). Each user and machine that
 runs `populate_tables` has its own, and a lost file means one extra message.

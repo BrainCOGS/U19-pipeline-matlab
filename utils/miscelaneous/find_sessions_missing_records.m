@@ -4,19 +4,22 @@ function missing = find_sessions_missing_records(varargin)
 %
 %   missing = find_sessions_missing_records(...)
 %
-%   A session that started on a rig is expected to have, after min_age_days:
-%     acquisition.Session       (Towers sessions, unless invalid_session = 1;
-%                                acquisition.Session only reads Towers files)
-%     acquisition.SessionBlock  (Towers sessions, unless is_bad_session = 1)
-%     behavior.TowersSession    (Towers sessions, unless is_bad_session = 1)
-%     behavior.TowersBlock      (sessions with a good block)
+%   A session that started on a rig and isn't flagged invalid_session is
+%   expected to have, at least min_age_days after it ran:
+%     acquisition.Session       (every task)
+%     acquisition.SessionBlock  (unless is_bad_session = 1)
+%     behavior.TowersSession    (unless is_bad_session = 1)
+%     behavior.TowersBlock      (each good block, is_bad_block = 0)
 %   Each session is listed once, for the first record it lacks. Sessions are
 %   never flagged automatically: report_sessions_missing_records sends the
 %   list to Slack, and someone fixes the copy or ingestion, or sets
-%   invalid_session / is_bad_session by hand when the session really is bad.
-%   There is no age limit by default: the pipeline keeps retrying these
-%   sessions, so they stay in the alert until they are ingested or flagged
-%   rather than being retried with nobody told.
+%   invalid_session / is_bad_session by hand when the session really is bad,
+%   which takes it out of the list.
+%
+%   Only sessions the pipeline still retries are checked
+%   (lab.utils.session_retry_window): finished sessions of any age, and
+%   unfinished ones for 60 days. So the alert lists what populate can still
+%   fix, and nothing is retried with nobody told.
 %
 %   Left out: unfinished sessions (is_finished = 0) with no acquisition.Session
 %   and no behavior file on cup. These are runs aborted before ViRMEn saved a
@@ -55,9 +58,16 @@ function missing = find_sessions_missing_records(varargin)
         window = [window ' AND subject_fullname NOT LIKE "testuser%"'];
     end
 
-    started = acquisition.SessionStarted & window & 'invalid_session = 0' & struct('task', 'Towers');
-    towers = acquisition.Session & window & 'is_bad_session = 0' & struct('task', 'Towers');
-    good_blocks = proj(acquisition.SessionBlock & 'is_bad_block = 0');
+    % Every check is restricted to these, so flagging a session
+    % invalid_session (or is_bad_session below) takes it out of the alert.
+    started = acquisition.SessionStarted & window & 'invalid_session = 0' & ...
+        lab.utils.session_retry_window();
+    towers = acquisition.Session & proj(started) & 'is_bad_session = 0' & ...
+        struct('task', 'Towers');
+    % Good blocks of sessions with a TowersSession, compared block by block so
+    % a session with only some blocks in TowersBlock is listed too.
+    good_blocks = acquisition.SessionBlock & 'is_bad_block = 0' & proj(towers) & ...
+        proj(behavior.TowersSession);
     % The right-hand side is proj()'d because the tables share non-key
     % attributes (session_location). proj() of the restricted left-hand side
     % makes DataJoint write invalid SQL, so the left is left as it is.
@@ -65,7 +75,7 @@ function missing = find_sessions_missing_records(varargin)
         'acquisition.Session',      started - proj(acquisition.Session)
         'acquisition.SessionBlock', towers - proj(acquisition.SessionBlock)
         'behavior.TowersSession',   towers - proj(behavior.TowersSession)
-        'behavior.TowersBlock',     (behavior.TowersSession & window & good_blocks) - proj(behavior.TowersBlock)
+        'behavior.TowersBlock',     good_blocks - proj(behavior.TowersBlock)
     };
 
     missing = struct('subject_fullname', {}, 'session_date', {}, 'session_number', {}, ...

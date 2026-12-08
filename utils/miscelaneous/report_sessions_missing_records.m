@@ -65,11 +65,13 @@ function sent = report_sessions_missing_records(missing, varargin)
         return
     end
 
-    text = sprintf(['%d session(s) are missing pipeline records more than %d days ' ...
+    [~, unfinished_days] = lab.utils.session_retry_window();
+    text = sprintf(['%d session(s) are still missing pipeline records at least %d days ' ...
         'after they ran. They are not flagged automatically: fix the copy or ' ...
         'ingestion, or set invalid_session / is_bad_session by hand if a session ' ...
-        'really is bad. Sent again every %g day(s) while still missing.'], ...
-        numel(missing), opt.min_age_days, opt.repeat_days);
+        'really is bad. Unfinished sessions are retried, and listed, for %d days only. ' ...
+        'Sent again every %g day(s) while still missing.'], ...
+        numel(missing), opt.min_age_days, unfinished_days, opt.repeat_days);
     sections = rig_sections(missing);
     fprintf('%s\n', text);
     for i = 1:numel(sections)
@@ -170,13 +172,22 @@ end
 
 
 function state = read_state(state_file)
+% Empty when there is no usable state: a file this version didn't write (or
+% edited by hand) only means the alert is sent again.
     state = [];
     try
         if exist(state_file, 'file')
             data = load(state_file, 'state');
             state = data.state;
+            if ~(isstruct(state) && isscalar(state) && isfield(state, 'ids') && ...
+                    iscellstr(state.ids) && isfield(state, 'sent_at') && ...
+                    isa(state.sent_at, 'datetime') && isscalar(state.sent_at))
+                error('report_sessions_missing_records:BadState', ...
+                    'it does not hold the ids and time of the last alert');
+            end
         end
     catch err
+        state = [];
         warning('report_sessions_missing_records:StateUnreadable', ...
             'Could not read %s: %s', state_file, err.message);
     end
