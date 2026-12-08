@@ -126,6 +126,14 @@ rest counted), so a job that fails many times sends one message that names
 every failure. The nightly behavior and video copy jobs use it; the video job
 sends one alert for both video types.
 
+### `report_schedule_population.m`
+`scripts/populate_schedule_for_tomorrow.m` collects what happened during the
+nightly run and sends it at the end: one `rig_scheduling` message with every
+note (today was empty and was filled from an earlier day, that fill failed, or
+nothing was found to copy) and one `dev_notifications` message, mentioning the
+devs group, with every insert failure (filling today and copying to tomorrow),
+the first 5 in detail.
+
 ## Parameters Reference
 
 ### `send_slack_notification_rich` Parameters
