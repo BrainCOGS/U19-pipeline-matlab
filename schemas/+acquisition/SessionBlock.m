@@ -53,6 +53,14 @@ classdef SessionBlock < dj.Imported
             % key  = behavior.TowersSession key (subject_fullname, date, session_no)
             % log  = behavioral file as stored in Virmen
             
+            %A file without blocks has nothing to insert. Such sessions
+            %are normally flagged is_bad_session (0 trials) by Session.
+            if isempty(log.block)
+                error('acquisition:SessionBlock:NoBlocks', ...
+                    'The behavior file of session %s %s #%d has no blocks', ...
+                    key.subject_fullname, key.session_date, key.session_number);
+            end
+
             total_trials = 0;
             for iBlock = 1:length(log.block)
                 block_tuple = key;
