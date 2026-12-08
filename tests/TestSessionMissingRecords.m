@@ -82,10 +82,37 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'scripts/copy_behavior_files/copy_remote_behavior_files.m'};
             for i = 1:numel(files)
                 code = TestSessionMissingRecords.source(files{i});
+                if contains(files{i}, 'copy_remote_behavior_files')
+                    % Only runs aborted before saving, in their own branch.
+                    code = regexprep(code, ['if maybe_aborted && cup_reachable && isempty\(reason\)' ...
+                        '.*?(?=elseif recent)'], '');
+                end
                 testCase.verifyEmpty(regexp(code, ...
                     'update\s*\([^;\n]*''(is_bad_session|invalid_session)''', 'once'), ...
                     sprintf('%s still flags sessions whose file is missing', files{i}));
             end
+        end
+
+        function testOnlyAbortedRunsAreFlagged(testCase)
+            % The copy job flags a session only when it is unfinished, was
+            % never ingested, ran before yesterday, and has no file on the
+            % rig or on cup while cup is reachable.
+            code = TestSessionMissingRecords.source( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m');
+            testCase.verifyNotEmpty(regexp(code, ['maybe_aborted = ~session_info\(i\)\.is_finished && ' ...
+                'session_date <= latest_aborted && \.\.\.\s*~ismember\(session_id\(session_info\(i\)\), ingested_ids\);'], ...
+                'once'));
+            testCase.verifySubstring(code, 'latest_aborted = datetime(''today'') - days(2);');
+            testCase.verifySubstring(code, 'ingested = fetch(to_copy & proj(acquisition.Session));');
+            testCase.verifyNotEmpty(regexp(code, ['if isfile\(session_info\(i\)\.local_path_behavior_file\)' ...
+                '.*?\n        continue\n    end'], 'once'), 'a file on the rig is never flagged');
+            testCase.verifyNotEmpty(regexp(code, 'if on_cup\s*continue\s*end\s*if maybe_aborted && cup_reachable && isempty\(reason\)', ...
+                'once'));
+            testCase.verifyEqual(numel(regexp(code, 'update\(')), 1);
+            testCase.verifySubstring(code, 'reachable = ~isempty(local_path) && isfolder(local_path);');
+            % The alert lists any left, e.g. when a rig's copy job isn't running.
+            code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
+            testCase.verifyEmpty(strfind(code, 'is_aborted_run'));
         end
 
         % ---- report_sessions_missing_records ----
@@ -140,6 +167,19 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % Sessions being ingested (fewer missing) is not news either.
             testCase.verifyFalse(testCase.report(missing(1:2), hours(2), testCase.recorder(calls)));
             testCase.verifyTrue(testCase.report(missing, hours(25), testCase.recorder(calls)));
+            testCase.verifyEqual(double(calls.Count), 2);
+        end
+
+        function testCheckIsNotRunAgainOnADayAlreadyReported(testCase)
+            % populate_tables runs every hour; the check looks at cup for
+            % each session, so it runs once a day while sessions are missing.
+            calls = containers.Map();
+            find_fn = @() TestSessionMissingRecords.example_missing();
+            testCase.verifyTrue(testCase.report(find_fn, hours(0), testCase.recorder(calls)));
+            testCase.verifyFalse(testCase.report( ...
+                @() error('test:called', 'must not be checked again today'), ...
+                hours(5), testCase.recorder(calls)));
+            testCase.verifyTrue(testCase.report(find_fn, hours(24), testCase.recorder(calls)));
             testCase.verifyEqual(double(calls.Count), 2);
         end
 
@@ -281,8 +321,10 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
             testCase.verifyEmpty(regexp(code, 'fetch\([^;]*is_finished', 'once'), ...
                 'the copy job leaves out files of unfinished sessions');
-            testCase.verifyNotEmpty(regexp(code, ...
-                'elseif datetime\(session_info\(i\)\.session_date\) >= oldest_checked', 'once'), ...
+            % Missing files are listed for recent sessions only, finished or
+            % not, so the copy job doesn't look for every one ever on cup.
+            testCase.verifySubstring(code, 'recent = session_date >= oldest_checked;');
+            testCase.verifyNotEmpty(regexp(code, ['elseif recent\s*missing_files\{end\+1\}'], 'once'), ...
                 'the copy job looks for every missing file ever on cup each night');
         end
 
@@ -294,8 +336,9 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyNotEmpty(regexp(code, ['old_bad_sessions = proj\(acquisition\.Session & ' ...
                 '''is_bad_session = 1'' & \.\.\.\s*sprintf\(''session_date < CURDATE\(\) - INTERVAL %d DAY'', RECENT_DAYS\)\);'], ...
                 'once'));
-            testCase.verifySubstring(code, ['session_info = fetch((acquisition.SessionStarted - ' ...
-                'behavior.TowersSession - old_bad_sessions) & key, ''*'');']);
+            testCase.verifySubstring(code, ['to_copy = (acquisition.SessionStarted - ' ...
+                'behavior.TowersSession - old_bad_sessions) & key;']);
+            testCase.verifySubstring(code, 'session_info = fetch(to_copy, ''*'');');
         end
 
         function testRetriedSessionsAreAlwaysReported(testCase)
@@ -321,16 +364,23 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             end
         end
 
-        function testAbortedRunsAreNotReported(testCase)
+        function testSessionKeepsItsTask(testCase)
+            % Every session used to be stored as Towers; the task comes from
+            % SessionStarted, which the Towers checks use too.
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            testCase.verifyEmpty(strfind(code, 'key.task = ''Towers'''));
+            testCase.verifyNotEmpty(regexp(code, ...
+                'key\.task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
-            testCase.verifyNotEmpty(regexp(code, 'if is_aborted_run\(row\)\s*continue', 'once'));
+            testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & ' ...
+                'proj\(started & struct\(''task'', ''Towers''\)\)'], 'once'));
         end
 
         function testFlaggedSessionsLeaveTheAlert(testCase)
             % The alert says to set invalid_session / is_bad_session by hand,
             % so every check must drop sessions flagged either way.
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
-            testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & proj\(started\) & ' ...
+            testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & proj\(started[^\n]*\.\.\.\s*' ...
                 '''is_bad_session = 0'''], 'once'));
             testCase.verifyNotEmpty(regexp(code, ...
                 'good_blocks = acquisition\.SessionBlock & ''is_bad_block = 0'' & proj\(towers\)', 'once'));
@@ -354,10 +404,13 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % session is reported and the others are still copied.
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
-            testCase.verifyEqual(numel(regexp(code, 'get_path_from_official_dir\(')), 2);
+            testCase.verifyEqual(numel(regexp(code, 'get_path_from_official_dir\(')), 3);
             testCase.verifyEqual(numel(regexp(code, ...
                 'try\s*\[~, new_remote_file\] = lab\.utils\.get_path_from_official_dir\(')), 2, ...
                 'every path lookup in the copy loop must be inside a try');
+            % So is the check that the rig's cup folder is reachable.
+            testCase.verifyNotEmpty(regexp(code, ['try\s*bucket_path = fetch1\([^\n]*\n\s*' ...
+                '\[~, local_path\] = lab\.utils\.get_path_from_official_dir\('], 'once'));
         end
 
         function testSessionInsertErrorsAreReported(testCase)
@@ -448,8 +501,16 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
 
         function testPopulateTablesReportsMissingRecords(testCase)
             code = TestSessionMissingRecords.source('scripts/populate_tables.m');
-            testCase.verifyNotEmpty(regexp(code, ...
-                'report_sessions_missing_records\(find_sessions_missing_records\(\)\)', 'once'));
+            % Passed as a function, so it isn't run again on a day already
+            % reported (populate_tables runs every hour).
+            testCase.verifySubstring(code, ...
+                'report_sessions_missing_records(@find_sessions_missing_records);');
+            % Cup checks have a time budget.
+            code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
+            testCase.verifySubstring(code, 'addParameter(p, ''file_check_seconds'', 120, @isnumeric);');
+            testCase.verifySubstring(code, ...
+                'if opt.check_files && file_check_spent < opt.file_check_seconds');
+            code = TestSessionMissingRecords.source('scripts/populate_tables.m');
             % Still the last line, so populate errors include this step's.
             testCase.verifyNotEmpty(regexp(code, ...
                 'report_populate_errors\(populate_errors\);?\s*$', 'once'));

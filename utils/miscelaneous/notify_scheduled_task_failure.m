@@ -40,18 +40,28 @@ function notify_scheduled_task_failure(task_name, rig, message, varargin)
         return;
     end
 
+    % send_slack_notification_rich warns instead of throwing, so its result
+    % says whether the alert was delivered.
     try
-        p.Results.slack_fn(p.Results.webhook_name, ...
+        delivered = isequal(p.Results.slack_fn(p.Results.webhook_name, ...
             'title', sprintf('Scheduled Task Failed: %s', task_name), ...
             'text', message, ...
             'fields', {struct('title', 'Rig', 'value', rig), ...
                        struct('title', 'Task', 'value', task_name)}, ...
             'error_info', p.Results.error_info, ...
-            'emoji', ':rotating_light:');
+            'emoji', ':rotating_light:'), true);
+        reason = 'Slack did not accept it';
     catch e
+        delivered = false;
+        reason = e.message;
         % Slack notification is best-effort; the failure is already recorded
         % in the log / Event Viewer even if this fails.
         warning('notify_scheduled_task_failure:SlackFailed', ...
             'Failed to send Slack failure notification: %s', e.message);
+    end
+    if ~delivered
+        % The log says the alert never reached Slack, so nobody assumes it did.
+        log_scheduled_task_event(task_name, 'WARNING', sprintf( ...
+            'rig=%s: Slack alert not delivered: %s', rig, reason));
     end
 end

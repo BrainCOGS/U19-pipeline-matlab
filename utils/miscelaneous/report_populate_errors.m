@@ -9,9 +9,11 @@ function sent = report_populate_errors(results, varargin)
 %   cron log.
 %
 %   populate_tables runs every hour and retries failed keys each run, so the
-%   same failing steps are reported at most once every 'repeat_hours'. A step
-%   that starts failing is reported on the next run, and one message says when
-%   all failures have cleared.
+%   same failures are reported at most once every 'repeat_hours'. A failure is
+%   new when its key (or, for a step without keys, its error) wasn't in the
+%   last message: it is reported on the next run, even when its step was
+%   already failing for other keys. Fewer failures send nothing, and one
+%   message says when all failures have cleared.
 %
 %   Name-value options:
 %     'webhook_name'   lab.SlackWebhooks entry (default 'dev_notifications')
@@ -22,8 +24,9 @@ function sent = report_populate_errors(results, varargin)
 %     'slack_fn'       stand-in for send_slack_notification_rich, for tests
 %     'now'            the current time, for tests
 %
-%   Returns true when a message was sent. Never throws: a Slack failure is a
-%   warning, and the report is sent again on the next run.
+%   Returns true when a message was sent. Never throws: when Slack doesn't
+%   accept the message it is a warning, nothing is remembered, and the report
+%   is sent again on the next run.
 
     p = inputParser;
     addParameter(p, 'webhook_name', 'dev_notifications', @ischar);
@@ -39,6 +42,7 @@ function sent = report_populate_errors(results, varargin)
 
     sent = false;
     steps = sort({results.step});
+    ids = failure_ids(results);
     last = read_state(opt.state_file);
 
     if isempty(results)
@@ -50,14 +54,14 @@ function sent = report_populate_errors(results, varargin)
                 'text', text, 'emoji', ':white_check_mark:');
         end
         if sent
-            write_state(opt.state_file, {}, opt.now);
+            write_state(opt.state_file, {}, {}, opt.now);
         end
         return
     end
 
     n_failed = sum(arrayfun(@(r) numel(r.errors), results));
     text = sprintf(['%d failure(s) in %d step(s) of populate_tables on %s. ' ...
-        'Failed keys are retried every run; the same failing steps are ' ...
+        'Failed keys are retried every run; the same failures are ' ...
         'reported again after %g hours.'], ...
         n_failed, numel(results), host_name(), opt.repeat_hours);
     sections = arrayfun(@step_section, results, 'UniformOutput', false);
@@ -66,9 +70,11 @@ function sent = report_populate_errors(results, varargin)
         fprintf('%s\n%s\n', sections{i}.title, sections{i}.text);
     end
 
-    if ~isempty(last) && isequal(last.steps, steps) && ...
+    % A step that keeps failing for the same keys doesn't hide a new failure
+    % of that step: only failures all in the last report are held back.
+    if ~isempty(last) && all(ismember(ids, last.ids)) && ...
             hours(opt.now - last.sent_at) < opt.repeat_hours
-        fprintf('Same failing steps as the report sent at %s; not sent again.\n', ...
+        fprintf('No failure beyond the report sent at %s; not sent again.\n', ...
             char(last.sent_at));
         return
     end
@@ -80,19 +86,40 @@ function sent = report_populate_errors(results, varargin)
     sent = send(opt, mention_users, 'title', 'populate_tables errors', ...
         'text', text, 'sections', sections, 'emoji', ':x:');
     if sent
-        write_state(opt.state_file, steps, opt.now);
+        write_state(opt.state_file, steps, ids, opt.now);
     end
 end
 
 
 function ok = send(opt, mention_users, varargin)
+% True only when Slack accepted the message: send_slack_notification_rich
+% warns instead of throwing, so its result is what says it was delivered.
     try
-        opt.slack_fn(opt.webhook_name, varargin{:}, 'mention_users', mention_users);
-        ok = true;
+        ok = isequal(opt.slack_fn(opt.webhook_name, varargin{:}, 'mention_users', mention_users), true);
+        reason = 'Slack did not accept it (see the warning above)';
     catch err
-        warning('report_populate_errors:SlackFailed', ...
-            'Could not send the populate errors to Slack: %s', err.message);
         ok = false;
+        reason = err.message;
+    end
+    if ~ok
+        warning('report_populate_errors:SlackFailed', ...
+            'Could not send the populate errors to Slack: %s', reason);
+    end
+end
+
+
+function ids = failure_ids(results)
+% One id per failure: its step and key, or its error when the step has no keys.
+    ids = {};
+    for r = 1:numel(results)
+        for k = 1:numel(results(r).errors)
+            if numel(results(r).keys) >= k
+                what = key_text(results(r).keys(k));
+            else
+                what = root_message(results(r).errors(k));
+            end
+            ids{end+1} = sprintf('%s|%s', results(r).step, what); %#ok<AGROW>
+        end
     end
 end
 
@@ -183,21 +210,30 @@ end
 
 
 function state = read_state(state_file)
+% Empty when there is no usable state (e.g. one from before ids were kept):
+% that only means the report is sent again.
     state = [];
     try
         if exist(state_file, 'file')
             data = load(state_file, 'state');
             state = data.state;
+            if ~(isstruct(state) && isscalar(state) && isfield(state, 'steps') && ...
+                    isfield(state, 'ids') && iscellstr(state.ids) && ...
+                    isfield(state, 'sent_at') && isa(state.sent_at, 'datetime'))
+                state = [];
+            end
         end
     catch err
+        state = [];
         warning('report_populate_errors:StateUnreadable', ...
             'Could not read %s: %s', state_file, err.message);
     end
 end
 
 
-function write_state(state_file, steps, sent_at)
+function write_state(state_file, steps, ids, sent_at)
     state.steps = steps;
+    state.ids = ids;
     state.sent_at = sent_at;
     try
         save(state_file, 'state');

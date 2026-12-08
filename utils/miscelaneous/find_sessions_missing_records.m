@@ -7,28 +7,24 @@ function missing = find_sessions_missing_records(varargin)
 %   A session that started on a rig and isn't flagged invalid_session is
 %   expected to have, at least min_age_days after it ran:
 %     acquisition.Session       (every task)
-%     acquisition.SessionBlock  (unless is_bad_session = 1)
-%     behavior.TowersSession    (unless is_bad_session = 1)
+%     acquisition.SessionBlock  (Towers sessions, unless is_bad_session = 1)
+%     behavior.TowersSession    (Towers sessions, unless is_bad_session = 1)
 %     behavior.TowersBlock      (each good block, is_bad_block = 0)
-%   Each session is listed once, for the first record it lacks. Sessions are
-%   never flagged automatically: report_sessions_missing_records sends the
-%   list to Slack, and someone fixes the copy or ingestion, or sets
-%   invalid_session / is_bad_session by hand when the session really is bad,
-%   which takes it out of the list.
+%   The task is SessionStarted's. Each session is listed once, for the first
+%   record it lacks. report_sessions_missing_records sends the list to
+%   Slack, and someone fixes the copy or ingestion, or sets invalid_session /
+%   is_bad_session by hand when the session really is bad, which takes it
+%   out of the list.
 %
 %   There is no age limit by default: the pipeline retries these sessions
 %   for ever, so they stay in the alert until they are ingested or flagged,
 %   rather than being retried with nobody told.
 %
-%   Left out: unfinished sessions (is_finished = 0) with no acquisition.Session
-%   and no behavior file on cup. These are runs aborted before ViRMEn saved a
-%   file (most of the sessions once marked invalid), so there is nothing to
-%   copy or ingest. An unfinished session whose file is on cup is listed: the
-%   rig sets is_finished only after its own database insert succeeds, so a
-%   saved session can be unfinished. A file still on the rig is the copy
-%   job's to send, at any age, and it alerts when the copy fails. Only a
-%   session that saved a file which then never reached cup and was lost from
-%   the rig looks like an aborted run and isn't listed.
+%   Runs aborted before ViRMEn saved a file are flagged invalid_session by
+%   the rig's copy job, the only place that can see there is no file on the
+%   rig nor on cup. One still here after min_age_days (the copy job isn't
+%   running, or couldn't reach cup) is listed, under 'behavior file not on
+%   cup', so someone flags it.
 %
 %   Name-value options:
 %     'min_age_days'           days before a session is expected to be done (3)
@@ -36,10 +32,13 @@ function missing = find_sessions_missing_records(varargin)
 %     'today'                  for tests (default: today)
 %     'include_test_subjects'  include testuser* subjects (false)
 %     'check_files'            check whether the behavior file is on cup (true)
+%     'file_check_seconds'     time spent checking cup at most (120); the
+%                              rest are reported as unknown, so a slow or
+%                              unreachable cup can't hold up populate_tables
 %
 %   Returns a struct array with subject_fullname, session_date,
 %   session_number, session_location, missing_table, file_on_cup (true,
-%   false or NaN when the path can't be resolved) and is_finished.
+%   false or NaN when unknown) and is_finished.
 
     p = inputParser;
     addParameter(p, 'min_age_days', 3, @isnumeric);
@@ -47,6 +46,7 @@ function missing = find_sessions_missing_records(varargin)
     addParameter(p, 'today', datetime('today'), @(t) isa(t, 'datetime'));
     addParameter(p, 'include_test_subjects', false, @islogical);
     addParameter(p, 'check_files', true, @islogical);
+    addParameter(p, 'file_check_seconds', 120, @isnumeric);
     parse(p, varargin{:});
     opt = p.Results;
 
@@ -63,8 +63,10 @@ function missing = find_sessions_missing_records(varargin)
     % Every check is restricted to these, so flagging a session
     % invalid_session (or is_bad_session below) takes it out of the alert.
     started = acquisition.SessionStarted & window & 'invalid_session = 0';
-    towers = acquisition.Session & proj(started) & 'is_bad_session = 0' & ...
-        struct('task', 'Towers');
+    % Towers sessions by the task they were started as, so a session of
+    % another task isn't expected to have Towers records.
+    towers = acquisition.Session & proj(started & struct('task', 'Towers')) & ...
+        'is_bad_session = 0';
     % Good blocks of sessions with a TowersSession, compared block by block so
     % a session with only some blocks in TowersBlock is listed too.
     good_blocks = acquisition.SessionBlock & 'is_bad_block = 0' & proj(towers) & ...
@@ -82,6 +84,7 @@ function missing = find_sessions_missing_records(varargin)
     missing = struct('subject_fullname', {}, 'session_date', {}, 'session_number', {}, ...
         'session_location', {}, 'missing_table', {}, 'file_on_cup', {}, 'is_finished', {});
     seen = {};
+    file_check_spent = 0;
     for c = 1:size(checks, 1)
         % Restricted by the relation, not by a list of keys, which DataJoint
         % warns about when it is long.
@@ -100,23 +103,15 @@ function missing = find_sessions_missing_records(varargin)
             row.session_location = info(i).session_location;
             row.missing_table = checks{c, 1};
             row.file_on_cup = NaN;
-            if opt.check_files
+            if opt.check_files && file_check_spent < opt.file_check_seconds
+                started_check = tic;
                 row.file_on_cup = file_on_cup(info(i).new_remote_path_behavior_file);
+                file_check_spent = file_check_spent + toc(started_check);
             end
             row.is_finished = info(i).is_finished;
-            if is_aborted_run(row)
-                continue
-            end
             missing(end+1) = row; %#ok<AGROW>
         end
     end
-end
-
-
-function aborted = is_aborted_run(row)
-% Unfinished, never ingested and no file on cup: nothing was saved to ingest.
-    aborted = row.is_finished == 0 && strcmp(row.missing_table, 'acquisition.Session') ...
-        && isequal(row.file_on_cup, false);
 end
 
 

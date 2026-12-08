@@ -105,7 +105,13 @@ classdef Session < dj.Imported
             key.session_end_time = sprintf('%d-%02d-%02d %02d:%02d:00', log.session.end(1), log.session.end(2), log.session.end(3), log.session.end(4), log.session.end(5));
  
             key.stimulus_bank = log.block.stimulusBank;
-            key.task = 'Towers';
+            % The task the session was started as, not always Towers:
+            % AirPuffs and LinearTrack sessions are stored as such, and the
+            % Towers tables take only Towers sessions.
+            key.task = fetch1(acquisition.SessionStarted & struct( ...
+                'subject_fullname', key.subject_fullname, ...
+                'session_date', key.session_date, ...
+                'session_number', key.session_number), 'task');
  
             %Support when behavioral files has 2 "versions"
             if length(log.version) > 1

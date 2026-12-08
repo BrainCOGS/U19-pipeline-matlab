@@ -27,8 +27,11 @@ classdef TestPopulateErrorReporting < matlab.unittest.TestCase
     end
 
     methods(Static)
-        function record_call(calls, varargin)
+        function ok = record_call(calls, varargin)
+        % Records the call and, like send_slack_notification_rich, returns
+        % true for a message Slack accepted.
             calls(sprintf('call%d', calls.Count + 1)) = varargin;
+            ok = true;
         end
 
         function results = towers_failures()
@@ -149,6 +152,44 @@ classdef TestPopulateErrorReporting < matlab.unittest.TestCase
                 'report_populate_errors:SlackFailed');
             calls = containers.Map();
             testCase.verifyTrue(testCase.report(failures, hours(1), testCase.recorder(calls)));
+        end
+
+        function testMessageSlackDidNotAcceptIsSentNextRun(testCase)
+            % send_slack_notification_rich warns and returns false instead of
+            % throwing, e.g. when the webhook is missing.
+            failures = TestPopulateErrorReporting.towers_failures();
+            sent = testCase.verifyWarning(@() testCase.report(failures, hours(0), ...
+                @(varargin) false), 'report_populate_errors:SlackFailed');
+            testCase.verifyFalse(sent);
+            calls = containers.Map();
+            testCase.verifyTrue(testCase.report(failures, hours(1), testCase.recorder(calls)));
+        end
+
+        function testNewFailureOfAFailingStepIsSentAtOnce(testCase)
+            % A step that keeps failing (e.g. old sessions that never ingest)
+            % must not hide a new key failing in the same step.
+            calls = containers.Map();
+            failures = TestPopulateErrorReporting.towers_failures();
+            testCase.verifyTrue(testCase.report(failures, hours(0), testCase.recorder(calls)));
+            new_key = struct('subject_fullname', 'jk8386_jk141', ...
+                'session_date', '2026-12-07', 'session_number', 0);
+            more = add_populate_failure(add_populate_failure(), 'behavior.TowersBlock', ...
+                [failures.keys(:); new_key], [failures.errors(:); MException('test:new', 'new failure')]);
+            testCase.verifyTrue(testCase.report(more, hours(1), testCase.recorder(calls)));
+            % Fewer failures are not news.
+            fewer = add_populate_failure(add_populate_failure(), 'behavior.TowersBlock', ...
+                failures.keys(1), failures.errors(1));
+            testCase.verifyFalse(testCase.report(fewer, hours(2), testCase.recorder(calls)));
+            testCase.verifyEqual(double(calls.Count), 2);
+        end
+
+        function testStateWithoutIdsSendsAgain(testCase)
+            % A state file from before failures were kept by key.
+            state = struct('steps', {{'behavior.TowersBlock'}}, 'sent_at', testCase.T0); %#ok<NASGU>
+            save(testCase.StateFile, 'state');
+            calls = containers.Map();
+            testCase.verifyTrue(testCase.report(TestPopulateErrorReporting.towers_failures(), ...
+                hours(1), testCase.recorder(calls)));
         end
 
         % ---- add_populate_failure / populate_and_collect_errors ----

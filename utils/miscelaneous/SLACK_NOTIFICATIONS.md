@@ -92,9 +92,12 @@ Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
 `dev_notifications` and mentions the devs group. Each step is collected with
 `populate_and_collect_errors` (tables) or `add_populate_failure` (other steps).
 The message gives each failing step's count, its most common errors, and an
-example key for each error. The same failing steps are sent again only after
-24 hours. A step that starts failing is sent on the next run. One message says
-when all failures have cleared. The last report is remembered in
+example key for each error. The same failures are sent again only after 24
+hours. A failure is new when its key (or, for a step without keys, its error)
+wasn't in the last message, so a step that keeps failing for old keys doesn't
+hide a new one: it is sent on the next run. Fewer failures send nothing. One
+message says when all failures have cleared. A message Slack didn't accept
+isn't remembered, so it is sent again on the next run. The last report is remembered in
 `<tempdir>/u19_populate_errors_last_report.mat`.
 
 ```matlab
@@ -117,13 +120,21 @@ and flagging a session either way takes it out of the next one.
 The message is sent again when a new session appears, or on the next calendar
 day while sessions are still missing (days, not 24 hours, because the nightly
 run ends at a different time each night). Sessions being ingested send nothing;
-one message says when the list is empty. Unfinished sessions with no file on cup
-(runs aborted before a file was saved) are left out. There is no age limit:
+one message says when the list is empty. The check looks at cup for each
+session, so once an alert went out it isn't run again that day; at most 120 s
+are spent on cup, and the rest show as path unknown. Runs aborted before a file
+was saved are flagged `invalid_session` by the rig's copy job, the only place
+that sees both the rig and cup: only when the session is unfinished, was never
+ingested, ran before yesterday, and has no file on the rig or on cup while the
+rig's cup folder is reachable. Any left (the copy job isn't running) are
+listed under "behavior file not on cup". There is no age limit:
 the pipeline retries these sessions for ever, finished or not (the rig sets
 `is_finished` only after its own insert succeeds, so a saved session can be
 unfinished), and one stays in the message until it is ingested or flagged by
 hand. `acquisition.Session` reports why a file can't be ingested (insert
-errors, a file without `log.session`) in the populate error report.
+errors, a file without `log.session`) in the populate error report. The
+session keeps the task it was started as (`SessionStarted.task`), and only
+Towers sessions are expected to have Towers records.
 The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
 (MATLAB's settings folder, which survives reboots). Each user and machine that
 runs `populate_tables` has its own, and a lost file means one extra message.
@@ -332,7 +343,9 @@ fetch(lab.SlackGroups, '*')
 - Check message size: Slack rejects a block over 3000 characters, so
   `send_slack_notification_rich` cuts longer text
 - `send_slack_notification_rich` returns false (with a warning) when the message
-  wasn't sent; it never throws
+  wasn't sent; it never throws. `report_populate_errors`,
+  `report_sessions_missing_records` and `notify_scheduled_task_failure` use that
+  result, so an alert Slack didn't accept isn't taken as sent
 
 ### Users/Groups Not Mentioned
 - Verify Slack member/group IDs are correct

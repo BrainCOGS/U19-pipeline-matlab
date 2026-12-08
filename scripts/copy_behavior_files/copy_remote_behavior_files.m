@@ -1,18 +1,26 @@
-function [final_status, msg, missing_files] = copy_remote_behavior_files(location)
+function [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior_files(location)
 % Copy this rig's behavior files that are not ingested yet to cup.
 %
 % final_status   0 if any copy failed
 % msg            every failed copy, collated into one message
 % missing_files  sessions from the last 60 days with no file on the rig nor
 %                on cup, or whose cup path can't be resolved
-%                ('subject date #n: local path'). Unfinished ones are marked:
-%                usually a run aborted before ViRMEn saved, but the rig sets
-%                is_finished only after its own database insert succeeds, so
-%                a saved session can be unfinished too. They are not marked
-%                invalid: find_sessions_missing_records alerts about finished
-%                ones after 3 days so someone can decide. Older ones are only
-%                in that alert, so this job doesn't look for every one ever
-%                on cup each night.
+%                ('subject date #n: local path'). They are not marked
+%                invalid: the file may be saved elsewhere, and
+%                find_sessions_missing_records alerts about them after 3 days
+%                so someone can decide. Older ones are only in that alert, so
+%                this job doesn't look for every one ever on cup each night.
+% aborted_runs   sessions flagged invalid_session here ('subject date #n'):
+%                runs aborted before ViRMEn saved a file. Only this job can
+%                tell them apart, as it sees both the rig and cup. A session
+%                is flagged only when all of these hold:
+%                  - it is unfinished (is_finished = 0)
+%                  - it has no acquisition.Session row (the rig inserts one
+%                    when it saves the file at the end of training)
+%                  - it ran before yesterday, so it isn't still running
+%                  - there is no file on the rig, and none on cup
+%                  - this rig's folder on cup is reachable, so a cup outage
+%                    doesn't look like a missing file
 %
 % Whether a session is finished doesn't decide whether its file is copied: a
 % file on the rig is copied at any age. Sessions leave this list once they are
@@ -31,17 +39,24 @@ key.session_location = location;
 key.invalid_session = 0;
 old_bad_sessions = proj(acquisition.Session & 'is_bad_session = 1' & ...
     sprintf('session_date < CURDATE() - INTERVAL %d DAY', RECENT_DAYS));
-session_info = fetch((acquisition.SessionStarted - behavior.TowersSession - old_bad_sessions) & key, '*');
+to_copy = (acquisition.SessionStarted - behavior.TowersSession - old_bad_sessions) & key;
+session_info = fetch(to_copy, '*');
+ingested = fetch(to_copy & proj(acquisition.Session));
+ingested_ids = arrayfun(@session_id, ingested, 'UniformOutput', false);
+cup_reachable = rig_folder_on_cup_reachable(location);
 
 final_status = 1;
 failures = {};
 missing_files = {};
+aborted_runs = {};
 oldest_checked = datetime('today') - days(RECENT_DAYS);
+latest_aborted = datetime('today') - days(2);
 % For each of the sessions copy corresponding files
 for i=1:length(session_info)
 
     session_text = sprintf('%s %s #%d', session_info(i).subject_fullname, ...
         session_info(i).session_date, session_info(i).session_number);
+    session_date = datetime(session_info(i).session_date);
 
     % Check if local file exists
     if isfile(session_info(i).local_path_behavior_file)
@@ -59,25 +74,64 @@ for i=1:length(session_info)
             final_status = 0;
             failures{end+1} = sprintf('%s: %s', session_text, this_msg); %#ok<AGROW>
         end
+        continue
+    end
 
-    elseif datetime(session_info(i).session_date) >= oldest_checked
+    recent = session_date >= oldest_checked;
+    maybe_aborted = ~session_info(i).is_finished && session_date <= latest_aborted && ...
+        ~ismember(session_id(session_info(i)), ingested_ids);
+    if ~(recent || maybe_aborted)
+        continue
+    end
+    try
+        [~, new_remote_file] = lab.utils.get_path_from_official_dir(session_info(i).new_remote_path_behavior_file);
+        on_cup = ~isempty(new_remote_file) && isfile(new_remote_file);
+        reason = '';
+        if isempty(new_remote_file)
+            reason = ' (cup path not resolved)';
+        end
+    catch err
+        on_cup = false;
+        reason = sprintf(' (cup path not resolved: %s)', err.message);
+    end
+    if on_cup
+        continue
+    end
+    if maybe_aborted && cup_reachable && isempty(reason)
+        session_key = struct('subject_fullname', session_info(i).subject_fullname, ...
+            'session_date', session_info(i).session_date, ...
+            'session_number', session_info(i).session_number);
         try
-            [~, new_remote_file] = lab.utils.get_path_from_official_dir(session_info(i).new_remote_path_behavior_file);
-            on_cup = ~isempty(new_remote_file) && isfile(new_remote_file);
-            reason = '';
+            update(acquisition.SessionStarted & session_key, 'invalid_session', 1);
+            aborted_runs{end+1} = session_text; %#ok<AGROW>
         catch err
-            on_cup = false;
-            reason = sprintf(' (cup path not resolved: %s)', err.message);
+            missing_files{end+1} = sprintf('%s: %s (aborted run, not flagged: %s)', session_text, ...
+                session_info(i).local_path_behavior_file, err.message); %#ok<AGROW>
         end
-        if ~on_cup
-            if ~session_info(i).is_finished
-                reason = [reason ' (unfinished)']; %#ok<AGROW>
-            end
-            missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
-                session_info(i).local_path_behavior_file, reason); %#ok<AGROW>
-        end
+    elseif recent
+        missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
+            session_info(i).local_path_behavior_file, reason); %#ok<AGROW>
     end
 
 end
 
 msg = collate_messages(failures, 10);
+end
+
+
+function id = session_id(row)
+    id = sprintf('%s|%s|%d', row.subject_fullname, row.session_date, row.session_number);
+end
+
+
+function reachable = rig_folder_on_cup_reachable(location)
+% The rig's default folder on cup, as lab.Location records it.
+    reachable = false;
+    try
+        bucket_path = fetch1(lab.Location & struct('location', location), 'bucket_default_path');
+        [~, local_path] = lab.utils.get_path_from_official_dir(bucket_path);
+        reachable = ~isempty(local_path) && isfolder(local_path);
+    catch
+        % Unknown: nothing is flagged.
+    end
+end

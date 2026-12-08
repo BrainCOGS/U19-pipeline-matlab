@@ -3,6 +3,11 @@ function sent = report_sessions_missing_records(missing, varargin)
 % that still lack pipeline records (find_sessions_missing_records).
 %
 %   sent = report_sessions_missing_records(missing, ...)
+%   sent = report_sessions_missing_records(@find_sessions_missing_records, ...)
+%
+%   missing is find_sessions_missing_records' result, or a function that
+%   returns it: then it isn't called at all when an alert was already sent
+%   today, since populate_tables runs every hour.
 %
 %   One message, one section per rig (most sessions first): how many sessions,
 %   their dates, how many have no behavior file on cup (the rig's copy job)
@@ -49,8 +54,19 @@ function sent = report_sessions_missing_records(missing, varargin)
     opt = p.Results;
 
     sent = false;
-    ids = arrayfun(@session_id, missing, 'UniformOutput', false);
     last = read_state(opt.state_file);
+    % populate_tables runs every hour and the list only changes from one day to
+    % the next, so once an alert went out today the check (one look at cup per
+    % session) isn't run again until tomorrow.
+    if isa(missing, 'function_handle')
+        if ~isempty(last) && dateshift(opt.now, 'start', 'day') == ...
+                dateshift(last.sent_at, 'start', 'day')
+            fprintf('Sessions missing records were already reported today; not checked again.\n');
+            return
+        end
+        missing = missing();
+    end
+    ids = arrayfun(@session_id, missing, 'UniformOutput', false);
 
     if isempty(missing)
         fprintf('No sessions missing records\n');
