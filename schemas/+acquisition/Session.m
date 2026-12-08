@@ -32,20 +32,23 @@ classdef Session < dj.Imported
             [status, data] = lab.utils.read_behavior_file(key);
             
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(data,'log') && isfield(data.log, 'session')
-                        log = data.log;
-                        self.insertSessionFromFile_Towers(key, log);
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', acqsession_file])
+                %Check if it is a real behavioral file
+                if isfield(data,'log') && isfield(data.log, 'session')
+                    %Errors are thrown, not printed, so populate returns the
+                    %failed key and populate_tables reports it to Slack.
+                    try
+                        self.insertSessionFromFile_Towers(key, data.log)
+                    catch err
+                        throw(addCause(MException('acquisition:Session:InsertFailed', ...
+                            'Could not insert session %s %s #%d: %s', ...
+                            key.subject_fullname, key.session_date, key.session_number, ...
+                            err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    fprintf('File does not match expected Towers behavioral file for session %s %s #%d\n', ...
+                        key.subject_fullname, key.session_date, key.session_number)
                 end
-                
-                
+
             else
                 days_from_session = days(datetime('now') - datetime(key.session_date));
                 if days_from_session > 3
@@ -90,14 +93,15 @@ classdef Session < dj.Imported
  
             %Check for log.animal.protocol in file, not all beh files have it
             if isstruct(log.animal) && isfield(log.animal, 'protocol')
-                protocol3 = func2str(log.animal.protocol);
+                protocol3 = lab.utils.log_value_text(log.animal.protocol);
             else
                 protocol3 = '';
             end
- 
-            %Prepare session_protocol
-            session_protocol = [ func2str(log.version.code) '.m' ' ', ...
-                log.version.name '.mat' ' ', ...
+
+            %Prepare session_protocol (some files store version.name as a
+            %function handle instead of a char)
+            session_protocol = [ lab.utils.log_value_text(log.version.code) '.m' ' ', ...
+                lab.utils.log_value_text(log.version.name) '.mat' ' ', ...
                 protocol3];
  
             key.session_protocol = session_protocol;
