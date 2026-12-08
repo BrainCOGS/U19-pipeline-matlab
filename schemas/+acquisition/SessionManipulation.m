@@ -39,7 +39,10 @@ classdef SessionManipulation < dj.Manual
             opto_sessions = 0;
             for i=1:length(prev_sessions)
                 [status, data] = lab.utils.read_behavior_file(prev_sessions(i));
-                if status
+                %Files of other tasks may have no log or no blocks; skip
+                %them so the remaining sessions are still read
+                if status && isfield(data, 'log') && isstruct(data.log) && ...
+                        isfield(data.log, 'block') && ~isempty(data.log.block)
                     log = data.log;
                     block_1 = log.block(1);
                     %Check if block has field named lsrepoch
