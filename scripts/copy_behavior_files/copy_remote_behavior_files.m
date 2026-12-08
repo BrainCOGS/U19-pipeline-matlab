@@ -19,14 +19,15 @@ function [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior
 %                    when it saves the file at the end of training)
 %                  - it ran before yesterday, so it isn't still running
 %                  - there is no file on the rig, and none on cup
-%                  - this rig's folder on cup is reachable, so a cup outage
-%                    doesn't look like a missing file
+%                  - this rig's folder on cup is reachable, and the session's
+%                    file belongs under it, so a cup outage (or a file kept
+%                    on another share) doesn't look like a missing file
 %
 % Whether a session is finished doesn't decide whether its file is copied: a
 % file on the rig is copied at any age. Sessions leave this list once they are
-% in behavior.TowersSession or flagged invalid_session, and bad sessions
-% (is_bad_session, which never get a TowersSession) after 60 days, so the
-% list doesn't grow for ever.
+% in behavior.TowersSession or flagged invalid_session, and sessions that
+% never get a TowersSession (is_bad_session, or another task) 60 days after
+% they ran, so the list doesn't grow for ever.
 %
 % One session's bad path never stops the others being copied: it is a failure
 % (file on the rig) or a missing file (no file on the rig).
@@ -37,13 +38,13 @@ RECENT_DAYS = 60;
 key = struct();
 key.session_location = location;
 key.invalid_session = 0;
-old_bad_sessions = proj(acquisition.Session & 'is_bad_session = 1' & ...
+never_towers = proj(acquisition.Session & '(is_bad_session = 1 OR task <> "Towers")' & ...
     sprintf('session_date < CURDATE() - INTERVAL %d DAY', RECENT_DAYS));
-to_copy = (acquisition.SessionStarted - behavior.TowersSession - old_bad_sessions) & key;
+to_copy = (acquisition.SessionStarted - behavior.TowersSession - never_towers) & key;
 session_info = fetch(to_copy, '*');
 ingested = fetch(to_copy & proj(acquisition.Session));
 ingested_ids = arrayfun(@session_id, ingested, 'UniformOutput', false);
-cup_reachable = rig_folder_on_cup_reachable(location);
+cup_folder = rig_folder_on_cup(location);
 
 final_status = 1;
 failures = {};
@@ -97,7 +98,8 @@ for i=1:length(session_info)
     if on_cup
         continue
     end
-    if maybe_aborted && cup_reachable && isempty(reason)
+    if maybe_aborted && ~isempty(cup_folder) && isempty(reason) && ...
+            startsWith(lower(new_remote_file), lower(cup_folder))
         session_key = struct('subject_fullname', session_info(i).subject_fullname, ...
             'session_date', session_info(i).session_date, ...
             'session_number', session_info(i).session_number);
@@ -124,13 +126,16 @@ function id = session_id(row)
 end
 
 
-function reachable = rig_folder_on_cup_reachable(location)
-% The rig's default folder on cup, as lab.Location records it.
-    reachable = false;
+function cup_folder = rig_folder_on_cup(location)
+% The rig's default folder on cup, as lab.Location records it, when it can be
+% reached from here; '' otherwise.
+    cup_folder = '';
     try
         bucket_path = fetch1(lab.Location & struct('location', location), 'bucket_default_path');
         [~, local_path] = lab.utils.get_path_from_official_dir(bucket_path);
-        reachable = ~isempty(local_path) && isfolder(local_path);
+        if ~isempty(local_path) && isfolder(local_path)
+            cup_folder = local_path;
+        end
     catch
         % Unknown: nothing is flagged.
     end

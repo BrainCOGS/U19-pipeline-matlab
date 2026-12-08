@@ -107,8 +107,10 @@ classdef Session < dj.Imported
             key.stimulus_bank = log.block.stimulusBank;
             % The task the session was started as, not always Towers:
             % AirPuffs and LinearTrack sessions are stored as such, and the
-            % Towers tables take only Towers sessions.
-            key.task = fetch1(acquisition.SessionStarted & struct( ...
+            % Towers tables take only Towers sessions. Set below, once the
+            % level is known, as (task, level, set_id) must be a
+            % task.TaskLevelParameterSet row.
+            started_task = fetch1(acquisition.SessionStarted & struct( ...
                 'subject_fullname', key.subject_fullname, ...
                 'session_date', key.session_date, ...
                 'session_number', key.session_number), 'task');
@@ -126,7 +128,21 @@ classdef Session < dj.Imported
  
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
- 
+
+            % Only Towers levels are added to task.TaskLevelParameterSet
+            % (ingest_task_tables). A level another task doesn't have would
+            % fail the foreign key and stop the session being ingested, so it
+            % is stored as Towers, as every session was before, and says so.
+            key.task = started_task;
+            if ~strcmp(started_task, 'Towers') && ~exists(task.TaskLevelParameterSet & ...
+                    struct('task', started_task, 'level', key.level, 'set_id', key.set_id))
+                warning('acquisition:Session:TaskLevelMissing', ...
+                    ['Session %s %s #%d: task.TaskLevelParameterSet has no %s level %d, ' ...
+                     'so it is stored as a Towers session'], key.subject_fullname, ...
+                    key.session_date, key.session_number, started_task, key.level);
+                key.task = 'Towers';
+            end
+
             %Check for log.animal.protocol in file, not all beh files have it
             if isstruct(log.animal) && isfield(log.animal, 'protocol')
                 protocol3 = func2str(log.animal.protocol);

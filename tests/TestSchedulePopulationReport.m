@@ -8,8 +8,11 @@ classdef TestSchedulePopulationReport < matlab.unittest.TestCase
 % so these run without a database.
 
     methods(Static)
-        function record_call(calls, varargin)
+        function ok = record_call(calls, varargin)
+        % Records the call and, like send_slack_notification_rich, returns
+        % true for a message Slack accepted.
             calls(sprintf('call%d', calls.Count + 1)) = varargin;
+            ok = true;
         end
 
         function value = option(args, name)
@@ -92,7 +95,30 @@ classdef TestSchedulePopulationReport < matlab.unittest.TestCase
                 'populate_schedule_for_tomorrow:SlackError');
         end
 
+        function testFailuresSlackDidNotAcceptAreAWarning(testCase)
+            % send_slack_notification_rich returns false instead of throwing.
+            report.failure_summary = {'Tomorrow (2026-12-09): *1 out of 1* failed'};
+            report.failures = TestSchedulePopulationReport.example_failures(1, '2026-12-09');
+            testCase.verifyWarning(@() report_schedule_population(report, ...
+                'rich_notify_fn', @(varargin) false, 'mention_users', {'S123'}), ...
+                'populate_schedule_for_tomorrow:SlackError');
+        end
+
         % ---- wiring, checked at source level (needs a database to run) ----
+
+        function testTomorrowsExistingEntriesAreNotInsertedAgain(testCase)
+            % populate_tables runs every hour; inserting tomorrow again would
+            % fail on every entry and report them all.
+            code = strjoin(TestScheduledTaskScripts.read_lines( ...
+                'scripts/populate_schedule_for_tomorrow.m'), newline);
+            code = regexprep(code, '^\s*%[^\n]*', '', 'lineanchors');
+            testCase.verifyNotEmpty(regexp(code, ['one_date = not_yet_scheduled\(one_date\);\s*' ...
+                '\[failed_count, failed_entries\] = attempt_insert_schedule\(one_date\);'], 'once'));
+            testCase.verifySubstring(code, ...
+                'existing = fetch(scheduler.Schedule & struct(''date'', char(entries(1).date)));');
+            testCase.verifySubstring(code, ...
+                'key_of = @(e) sprintf(''%s|%s|%d'', char(e.date), e.location, e.timeslot);');
+        end
 
         function testScheduleScriptSendsOnlyThroughTheReport(testCase)
             code = strjoin(TestScheduledTaskScripts.read_lines( ...

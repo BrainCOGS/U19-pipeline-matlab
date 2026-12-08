@@ -93,8 +93,8 @@ Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
 `populate_and_collect_errors` (tables) or `add_populate_failure` (other steps).
 The message gives each failing step's count, its most common errors, and an
 example key for each error. The same failures are sent again only after 24
-hours. A failure is new when its key (or, for a step without keys, its error)
-wasn't in the last message, so a step that keeps failing for old keys doesn't
+hours. A failure is new when its key (or, for a step without keys, its error
+identifier) wasn't in the last message, so a step that keeps failing for old keys doesn't
 hide a new one: it is sent on the next run. Fewer failures send nothing. One
 message says when all failures have cleared. A message Slack didn't accept
 isn't remembered, so it is sent again on the next run. The last report is remembered in

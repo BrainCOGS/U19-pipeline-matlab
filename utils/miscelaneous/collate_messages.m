@@ -1,7 +1,7 @@
-function msg = collate_messages(lines, max_lines, max_chars)
+function msg = collate_messages(lines, max_lines, max_chars, label)
 % COLLATE_MESSAGES Join many failure messages into one alert's text.
 %
-%   msg = collate_messages(lines, max_lines, max_chars)
+%   msg = collate_messages(lines, max_lines, max_chars, label)
 %
 %   lines      cell array of one-line failure messages
 %   max_lines  how many to list (default 10); the rest are counted
@@ -9,8 +9,9 @@ function msg = collate_messages(lines, max_lines, max_chars)
 %              one Slack block (3000 characters, more is rejected) with room
 %              for the alert's own words. Each line is cut to a fifth of it,
 %              and lines that don't fit are counted with the rest.
+%   label      what the lines are, in the header (default 'failure(s)')
 %
-%   Returns '' for no lines, otherwise "N failure(s):" and one line each, so a
+%   Returns '' for no lines, otherwise "N <label>:" and one line each, so a
 %   job that fails many times sends one message that names every failure
 %   instead of only the last one.
 %
@@ -22,6 +23,9 @@ function msg = collate_messages(lines, max_lines, max_chars)
     end
     if nargin < 3 || isempty(max_chars)
         max_chars = 2000;
+    end
+    if nargin < 4 || isempty(label)
+        label = 'failure(s)';
     end
     if isempty(lines)
         msg = '';
@@ -45,7 +49,7 @@ function msg = collate_messages(lines, max_lines, max_chars)
         msg = [msg newline line]; %#ok<AGROW>
         shown = shown + 1;
     end
-    msg = sprintf('%d failure(s):%s', n, msg);
+    msg = sprintf('%d %s:%s', n, label, msg);
     if n > shown
         msg = sprintf('%s\n... and %d more', msg, n - shown);
     end

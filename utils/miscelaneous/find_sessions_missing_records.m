@@ -71,9 +71,11 @@ function missing = find_sessions_missing_records(varargin)
     % a session with only some blocks in TowersBlock is listed too.
     good_blocks = acquisition.SessionBlock & 'is_bad_block = 0' & proj(towers) & ...
         proj(behavior.TowersSession);
-    % The right-hand side is proj()'d because the tables share non-key
-    % attributes (session_location). proj() of the restricted left-hand side
-    % makes DataJoint write invalid SQL, so the left is left as it is.
+    % The right-hand side of each - is proj()'d because the tables share
+    % non-key attributes (session_location). Only the left operand of - must
+    % not be proj()'d (DataJoint then writes invalid SQL); proj() of a
+    % restricted relation used to restrict another, as here and in the fetch
+    % below, is fine. All of it runs against the production database.
     checks = {
         'acquisition.Session',      started - proj(acquisition.Session)
         'acquisition.SessionBlock', towers - proj(acquisition.SessionBlock)

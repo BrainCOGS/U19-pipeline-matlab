@@ -183,6 +183,19 @@ classdef TestPopulateErrorReporting < matlab.unittest.TestCase
             testCase.verifyEqual(double(calls.Count), 2);
         end
 
+        function testKeylessStepWithChangingTextIsNotNew(testCase)
+            % A step without keys is the same failure while its error
+            % identifier is, even if the message names a new date or count.
+            calls = containers.Map();
+            first = add_populate_failure(add_populate_failure(), 'populate_schedule_for_tomorrow', ...
+                struct([]), MException('test:schedule', 'Duplicate entry for 2026-12-08'));
+            later = add_populate_failure(add_populate_failure(), 'populate_schedule_for_tomorrow', ...
+                struct([]), MException('test:schedule', 'Duplicate entry for 2026-12-09'));
+            testCase.verifyTrue(testCase.report(first, hours(0), testCase.recorder(calls)));
+            testCase.verifyFalse(testCase.report(later, hours(1), testCase.recorder(calls)));
+            testCase.verifyEqual(double(calls.Count), 1);
+        end
+
         function testStateWithoutIdsSendsAgain(testCase)
             % A state file from before failures were kept by key.
             state = struct('steps', {{'behavior.TowersBlock'}}, 'sent_at', testCase.T0); %#ok<NASGU>

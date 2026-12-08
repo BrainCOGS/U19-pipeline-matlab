@@ -84,7 +84,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 code = TestSessionMissingRecords.source(files{i});
                 if contains(files{i}, 'copy_remote_behavior_files')
                     % Only runs aborted before saving, in their own branch.
-                    code = regexprep(code, ['if maybe_aborted && cup_reachable && isempty\(reason\)' ...
+                    code = regexprep(code, ['if maybe_aborted && ~isempty\(cup_folder\)' ...
                         '.*?(?=elseif recent)'], '');
                 end
                 testCase.verifyEmpty(regexp(code, ...
@@ -106,10 +106,14 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifySubstring(code, 'ingested = fetch(to_copy & proj(acquisition.Session));');
             testCase.verifyNotEmpty(regexp(code, ['if isfile\(session_info\(i\)\.local_path_behavior_file\)' ...
                 '.*?\n        continue\n    end'], 'once'), 'a file on the rig is never flagged');
-            testCase.verifyNotEmpty(regexp(code, 'if on_cup\s*continue\s*end\s*if maybe_aborted && cup_reachable && isempty\(reason\)', ...
-                'once'));
+            % Cup is reachable and the session's file belongs under the rig's
+            % folder there, so an outage or another share isn't "no file".
+            testCase.verifyNotEmpty(regexp(code, ['if on_cup\s*continue\s*end\s*' ...
+                'if maybe_aborted && ~isempty\(cup_folder\) && isempty\(reason\) && \.\.\.\s*' ...
+                'startsWith\(lower\(new_remote_file\), lower\(cup_folder\)\)'], 'once'));
             testCase.verifyEqual(numel(regexp(code, 'update\(')), 1);
-            testCase.verifySubstring(code, 'reachable = ~isempty(local_path) && isfolder(local_path);');
+            testCase.verifyNotEmpty(regexp(code, ['if ~isempty\(local_path\) && isfolder\(local_path\)\s*' ...
+                'cup_folder = local_path;'], 'once'));
             % The alert lists any left, e.g. when a rig's copy job isn't running.
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifyEmpty(strfind(code, 'is_aborted_run'));
@@ -329,15 +333,16 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
         end
 
         function testCopyListDrains(testCase)
-            % Bad sessions never get a TowersSession; they leave the copy
-            % job's list after 60 days instead of being checked for ever.
+            % Bad sessions and other tasks' sessions never get a
+            % TowersSession; they leave the copy job's list after 60 days
+            % instead of being checked for ever.
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
-            testCase.verifyNotEmpty(regexp(code, ['old_bad_sessions = proj\(acquisition\.Session & ' ...
-                '''is_bad_session = 1'' & \.\.\.\s*sprintf\(''session_date < CURDATE\(\) - INTERVAL %d DAY'', RECENT_DAYS\)\);'], ...
-                'once'));
+            testCase.verifyNotEmpty(regexp(code, ['never_towers = proj\(acquisition\.Session & ' ...
+                '''\(is_bad_session = 1 OR task <> "Towers"\)'' & \.\.\.\s*' ...
+                'sprintf\(''session_date < CURDATE\(\) - INTERVAL %d DAY'', RECENT_DAYS\)\);'], 'once'));
             testCase.verifySubstring(code, ['to_copy = (acquisition.SessionStarted - ' ...
-                'behavior.TowersSession - old_bad_sessions) & key;']);
+                'behavior.TowersSession - never_towers) & key;']);
             testCase.verifySubstring(code, 'session_info = fetch(to_copy, ''*'');');
         end
 
@@ -368,12 +373,39 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % Every session used to be stored as Towers; the task comes from
             % SessionStarted, which the Towers checks use too.
             code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
-            testCase.verifyEmpty(strfind(code, 'key.task = ''Towers'''));
             testCase.verifyNotEmpty(regexp(code, ...
-                'key\.task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
+                'started_task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
+            testCase.verifySubstring(code, 'key.task = started_task;');
+            % Towers only when the task has no such level, which would fail
+            % the foreign key (only Towers levels are added); it warns.
+            testCase.verifyNotEmpty(regexp(code, ['if ~strcmp\(started_task, ''Towers''\) && ' ...
+                '~exists\(task\.TaskLevelParameterSet & \.\.\.\s*struct\(''task'', started_task, ' ...
+                '''level'', key\.level, ''set_id'', key\.set_id\)\)\s*' ...
+                'warning\(''acquisition:Session:TaskLevelMissing''[^;]*;\s*key\.task = ''Towers'';'], 'once'));
+            testCase.verifyEqual(numel(strfind(code, 'key.task = ''Towers''')), 1);
+            % The level is known before the task is chosen.
+            testCase.verifyLessThan(strfind(code, '[key.session_performance, ~, key.level'), ...
+                strfind(code, 'key.task = started_task;'));
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & ' ...
                 'proj\(started & struct\(''task'', ''Towers''\)\)'], 'once'));
+        end
+
+        function testThermalSessionReadsItsFile(testCase)
+            % fetch1 with two attributes kept only the task.
+            code = TestSessionMissingRecords.source('schemas/+thermal/ThermalSession.m');
+            testCase.verifySubstring(code, ['data_dir = fetch(acquisition.SessionStarted & key, ' ...
+                '''task'', ''new_remote_path_behavior_file'');']);
+            testCase.verifyEmpty(regexp(code, 'fetch1\([^;]*''task'', ''new_remote_path_behavior_file''', 'once'));
+        end
+
+        function testCollatedMessagesCanNameWhatTheyList(testCase)
+            msg = collate_messages({'a: /data/failure(s).mat'}, 10, [], 'session(s)');
+            testCase.verifyTrue(startsWith(msg, sprintf('1 session(s):\n- a: /data/failure(s).mat')));
+            code = TestSessionMissingRecords.source( ...
+                'scripts/copy_behavior_files/copy_behavior_files_script.m');
+            testCase.verifySubstring(code, 'collate_messages(missing_files, 10, [], ''session(s)'')');
+            testCase.verifyEmpty(strfind(code, 'strrep(collate_messages'));
         end
 
         function testFlaggedSessionsLeaveTheAlert(testCase)
@@ -531,6 +563,10 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'utils/miscelaneous/collate_messages.m', ...
                      'utils/miscelaneous/send_slack_notification_rich.m', ...
                      'schemas/+lab/+utils/read_behavior_file.m', ...
+                     'schemas/+thermal/ThermalSession.m', ...
+                     'utils/miscelaneous/report_populate_errors.m', ...
+                     'utils/miscelaneous/notify_scheduled_task_failure.m', ...
+                     'utils/miscelaneous/report_schedule_population.m', ...
                      'scripts/populate_schedule_for_tomorrow.m'};
             for i = 1:numel(files)
                 messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));

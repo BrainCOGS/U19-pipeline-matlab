@@ -64,10 +64,18 @@ function populate_schedule_for_tomorrow()
             [one_date(:).level] = deal(0);
             [one_date(:).sublevel] = deal(0);
 
+            % populate_tables runs every hour: entries already there for
+            % tomorrow (same date, location, timeslot) aren't inserted again,
+            % or every run after the first would fail on all of them.
+            n_tomorrow = length(one_date);
+            one_date = not_yet_scheduled(one_date);
+
             % Insert using helper which will perform bulk then individual inserts
             [failed_count, failed_entries] = attempt_insert_schedule(one_date);
 
-            if failed_count > 0
+            if isempty(one_date)
+                fprintf('Tomorrow (%s) is already scheduled (%d entries).\n', tomorrow, n_tomorrow);
+            elseif failed_count > 0
                 failure_summary{end+1} = sprintf('Tomorrow (%s): *%d out of %d* failed', tomorrow, failed_count, length(one_date));
                 failures = [failures failed_entries];
             else
@@ -101,6 +109,20 @@ function report = schedule_report(notes, failure_summary, failures)
     report.failures = failures;
 end
 
+
+function entries = not_yet_scheduled(entries)
+    % The entries whose (date, location, timeslot) isn't in scheduler.Schedule yet.
+    if isempty(entries)
+        return;
+    end
+    existing = fetch(scheduler.Schedule & struct('date', char(entries(1).date)));
+    if isempty(existing)
+        return;
+    end
+    key_of = @(e) sprintf('%s|%s|%d', char(e.date), e.location, e.timeslot);
+    taken = arrayfun(key_of, existing, 'UniformOutput', false);
+    entries = entries(~ismember(arrayfun(key_of, entries, 'UniformOutput', false), taken));
+end
 
 function [failed_count, failed_entries] = attempt_insert_schedule(entries)
     % Attempt a bulk insert into scheduler.Schedule; on failure try per-entry inserts.

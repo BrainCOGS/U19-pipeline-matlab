@@ -75,16 +75,23 @@ function report_schedule_population(report, varargin)
         end
     end
 
+    % send_slack_notification_rich warns and returns false instead of
+    % throwing, so its result says whether the failures were delivered.
     try
-        opt.rich_notify_fn('dev_notifications', ...
+        delivered = isequal(opt.rich_notify_fn('dev_notifications', ...
             'title', 'Schedule Insertion Failures', ...
             'text', text, ...
             'sections', sections, ...
             'mention_users', mention_users, ...
-            'emoji', ':x:');
+            'emoji', ':x:'), true);
+        reason = 'Slack did not accept it';
     catch ME
+        delivered = false;
+        reason = ME.message;
+    end
+    if ~delivered
         warning('populate_schedule_for_tomorrow:SlackError', ...
-            'Failed sending Slack notification: %s', ME.message);
+            'Failed sending Slack notification: %s', reason);
     end
 end
 
