@@ -111,6 +111,19 @@ classdef TestSessionBlockInsert < matlab.unittest.TestCase
             testCase.verifyEqual([inserted.trials{1}.trial_idx], 1:4);
         end
 
+        function no_blocks_is_a_clear_error(testCase)
+            % A file whose log.block is empty has nothing to insert. It
+            % fails with its own error instead of an undefined block_struct.
+            key = TestSessionBlockInsert.sessionKey('efonseca_ef932');
+            log = struct('session', struct(), 'block', struct('trial', {}));
+
+            testCase.verifyError(@() TestSessionBlockInsert.runInsert(key, log), ...
+                'acquisition:SessionBlock:NoBlocks');
+            inserted = getappdata(0, TestSessionBlockInsert.LOG_KEY);
+            testCase.verifyEmpty(inserted.blocks);
+            testCase.verifyEmpty(inserted.trials);
+        end
+
         function test_users_get_no_trials(testCase)
             key = TestSessionBlockInsert.sessionKey('testuser_1234');
             inserted = TestSessionBlockInsert.runInsert(key, TestSessionBlockInsert.behaviorLog([2 3]));
