@@ -66,8 +66,11 @@ classdef SyncImagingBehavior < dj.Computed
       %Check if directory exists in system
       lab.utils.assert_mounted_location(fov_directory)
 
-      [order,movieFiles]            = fetchn(imaging_pipeline.TiffSplitFile & key, 'file_number', 'tiff_split_filename');
-      movieFiles                    = cellfun(@(x)(fullfile(fov_directory,x)),movieFiles(order),'uniformoutput',false); % full path
+      [fileNumber,movieFiles]       = fetchn(imaging_pipeline.TiffSplitFile & key, 'file_number', 'tiff_split_filename');
+      % file_number orders the files but need not run 1..N (acquisition a > 1
+      % starts at (a-1)*100), so sort by it instead of indexing with it
+      [~, order]                    = sort(fileNumber);
+      movieFiles                   = cellfun(@(x)(fullfile(fov_directory,x)),movieFiles(order),'uniformoutput',false); % full path
       imagingF                      = struct('movieFile', movieFiles);
       
       fprintf('==[ SYNCHRONIZATION ]==   %s\n', fov_directory);
