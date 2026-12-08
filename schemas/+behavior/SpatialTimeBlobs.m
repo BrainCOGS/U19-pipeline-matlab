@@ -13,7 +13,9 @@ sensor_dots:                blob@behaviortimespatialblobs   # raw recordings of 
 
 classdef SpatialTimeBlobs < dj.Imported
     properties
-        keySource = acquisition.Session & struct('is_bad_session', 0) & struct('task', 'Towers');
+        % Sessions whose blocks are all bad (no completed trials) have nothing to store
+        keySource = acquisition.Session & struct('is_bad_session', 0) & struct('task', 'Towers') ...
+            & (acquisition.SessionBlock & struct('is_bad_block', 0));
     end
     methods(Access=protected)
         function makeTuples(self, key)
@@ -31,17 +33,20 @@ classdef SpatialTimeBlobs < dj.Imported
                 status = 0;
             end
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(log, 'session')
-                        %Insert Blocks and trails from BehFile
+                %Check if it is a real behavioral file
+                if isfield(log, 'session')
+                    %Errors are thrown, not printed, so populate returns the
+                    %failed key and populate_tables reports it to Slack.
+                    try
                         self.insertSpatialTimeBlob(key,log)
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                    catch err
+                        throw(addCause(MException('behavior:SpatialTimeBlobs:InsertFailed', ...
+                            'Could not insert the spatial and time blobs of session %s %s #%d: %s', ...
+                            key.subject_fullname, key.session_date, key.session_number, ...
+                            err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    disp(['File does not match expected Towers behavioral file: ', data_dir])
                 end
             end
             
@@ -55,6 +60,14 @@ classdef SpatialTimeBlobs < dj.Imported
             % Insert spatialtime blobs from behavior file
             
             spatial_time_struct = behavior.SpatialTimeBlobs.get_spatial_time_vars_session(log);
+            
+            %The blobs are not nullable, and a session without completed
+            %trials has nothing to store
+            if isempty(spatial_time_struct.iteration_matrix)
+                error('behavior:SpatialTimeBlobs:NoTrials', ...
+                    'Session %s %s #%d has no completed trials to store', ...
+                    key.subject_fullname, key.session_date, key.session_number);
+            end
             
             key.iteration_matrix        = spatial_time_struct.iteration_matrix;
             key.trial_time              = spatial_time_struct.trial_time;
