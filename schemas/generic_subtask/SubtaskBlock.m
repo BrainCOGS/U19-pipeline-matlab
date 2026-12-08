@@ -19,7 +19,7 @@ classdef ^Package^Block < dj.Imported
             if status
                 log = data.log;
             else
-                disp(['Could not open behavioral file: ', data_dir])
+                disp(['Could not open behavioral file: ', data_dir.new_remote_path_behavior_file])
             end
             if status
                 try
@@ -28,7 +28,7 @@ classdef ^Package^Block < dj.Imported
                         %Insert Blocks and trails from BehFile (new and old versions)
                         self.insert^Package^BlockFromFile(key, log);
                     else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                        disp(['File does not match expected Towers behavioral file: ', data_dir.new_remote_path_behavior_file])
                     end
                 catch err
                     disp(err.message)

@@ -6,8 +6,10 @@ function sent = report_sessions_missing_records(missing, varargin)
 %   sent = report_sessions_missing_records(@find_sessions_missing_records, ...)
 %
 %   missing is find_sessions_missing_records' result, or a function that
-%   returns it: then it isn't called at all when an alert was already sent
-%   today, since populate_tables runs every hour.
+%   returns it: then it isn't called at all when an alert (or the "caught up"
+%   message) was already sent today, since populate_tables runs every hour.
+%   So in production there is at most one alert a day: a session that goes
+%   missing after it is in the next day's.
 %
 %   One message, one section per rig (most sessions first): how many sessions,
 %   their dates, how many have no behavior file on cup (the rig's copy job)

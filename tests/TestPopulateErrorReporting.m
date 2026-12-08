@@ -196,6 +196,17 @@ classdef TestPopulateErrorReporting < matlab.unittest.TestCase
             testCase.verifyEqual(double(calls.Count), 1);
         end
 
+        function testStateWithoutIdsStillAnnouncesTheClear(testCase)
+            % The state file left by the version before this one still says
+            % which steps were failing, so their clearing is announced.
+            state = struct('steps', {{'behavior.TowersBlock'}}, 'sent_at', testCase.T0); %#ok<NASGU>
+            save(testCase.StateFile, 'state');
+            calls = containers.Map();
+            testCase.verifyTrue(testCase.report(add_populate_failure(), hours(1), testCase.recorder(calls)));
+            testCase.verifySubstring(TestPopulateErrorReporting.option(calls('call1'), 'text'), ...
+                'behavior.TowersBlock');
+        end
+
         function testStateWithoutIdsSendsAgain(testCase)
             % A state file from before failures were kept by key.
             state = struct('steps', {{'behavior.TowersBlock'}}, 'sent_at', testCase.T0); %#ok<NASGU>

@@ -121,12 +121,13 @@ The message is sent again when a new session appears, or on the next calendar
 day while sessions are still missing (days, not 24 hours, because the nightly
 run ends at a different time each night). Sessions being ingested send nothing;
 one message says when the list is empty. The check looks at cup for each
-session, so once an alert went out it isn't run again that day; at most 120 s
+session, so once a message went out it isn't run again that day: a session
+that goes missing later is in the next day's alert; at most 120 s
 are spent on cup, and the rest show as path unknown. Runs aborted before a file
 was saved are flagged `invalid_session` by the rig's copy job, the only place
 that sees both the rig and cup: only when the session is unfinished, was never
 ingested, ran before yesterday, and has no file on the rig or on cup while the
-rig's cup folder is reachable. Any left (the copy job isn't running) are
+behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path. Any left (the copy job isn't running) are
 listed under "behavior file not on cup". There is no age limit:
 the pipeline retries these sessions for ever, finished or not (the rig sets
 `is_finished` only after its own insert succeeds, so a saved session can be

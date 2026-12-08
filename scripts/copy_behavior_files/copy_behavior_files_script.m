@@ -28,7 +28,7 @@ try
     if ~isempty(aborted_runs)
         log_scheduled_task_event(task_name, 'INFO', sprintf( ...
             'rig=%s: flagged invalid_session, aborted before a file was saved (no file on the rig or on cup): %s', ...
-            rig, strjoin(aborted_runs, ', ')));
+            rig, collate_messages(aborted_runs, 10, [], 'session(s)')));
     end
     if ~isempty(missing_files)
         % Not an error for the task: the file may be saved somewhere else.

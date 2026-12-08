@@ -129,18 +129,20 @@ classdef Session < dj.Imported
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
 
-            % Only Towers levels are added to task.TaskLevelParameterSet
-            % (ingest_task_tables). A level another task doesn't have would
-            % fail the foreign key and stop the session being ingested, so it
-            % is stored as Towers, as every session was before, and says so.
+            % (task, level, set_id) must be a task.TaskLevelParameterSet row.
+            % It has AirPuffs levels 0-13 (not 8) and LinearTrack level 1;
+            % ingest_task_tables adds only Towers ones. A missing level says
+            % so, instead of the foreign key's error, and the session is
+            % reported until the level is added. It is not stored as Towers:
+            % the Towers tables would then take it as a Towers session.
             key.task = started_task;
-            if ~strcmp(started_task, 'Towers') && ~exists(task.TaskLevelParameterSet & ...
+            if ~exists(task.TaskLevelParameterSet & ...
                     struct('task', started_task, 'level', key.level, 'set_id', key.set_id))
-                warning('acquisition:Session:TaskLevelMissing', ...
-                    ['Session %s %s #%d: task.TaskLevelParameterSet has no %s level %d, ' ...
-                     'so it is stored as a Towers session'], key.subject_fullname, ...
-                    key.session_date, key.session_number, started_task, key.level);
-                key.task = 'Towers';
+                error('acquisition:Session:TaskLevelMissing', ...
+                    ['Session %s %s #%d: task.TaskLevelParameterSet has no %s level %d ' ...
+                     '(set %d); add it and the session is ingested on the next run'], ...
+                    key.subject_fullname, key.session_date, key.session_number, ...
+                    started_task, key.level, key.set_id);
             end
 
             %Check for log.animal.protocol in file, not all beh files have it

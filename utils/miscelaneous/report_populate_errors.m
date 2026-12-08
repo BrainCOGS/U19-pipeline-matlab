@@ -212,13 +212,17 @@ end
 
 
 function state = read_state(state_file)
-% Empty when there is no usable state (e.g. one from before ids were kept):
-% that only means the report is sent again.
+% Empty when there is no usable state: that only means the report is sent
+% again. A state from before failures were kept by key has no ids; it still
+% says which steps were failing, for the "cleared" message.
     state = [];
     try
         if exist(state_file, 'file')
             data = load(state_file, 'state');
             state = data.state;
+            if isstruct(state) && isscalar(state) && ~isfield(state, 'ids')
+                state.ids = {};
+            end
             if ~(isstruct(state) && isscalar(state) && isfield(state, 'steps') && ...
                     isfield(state, 'ids') && iscellstr(state.ids) && ...
                     isfield(state, 'sent_at') && isa(state.sent_at, 'datetime'))

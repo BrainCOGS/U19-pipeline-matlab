@@ -19,9 +19,12 @@ function [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior
 %                    when it saves the file at the end of training)
 %                  - it ran before yesterday, so it isn't still running
 %                  - there is no file on the rig, and none on cup
-%                  - this rig's folder on cup is reachable, and the session's
+%                  - the folder on cup that holds every behavior file
+%                    (BehaviorRootDataDir) is reachable, and the session's
 %                    file belongs under it, so a cup outage (or a file kept
 %                    on another share) doesn't look like a missing file
+%                Nothing is looked up on cup for an older session that can't
+%                be flagged.
 %
 % Whether a session is finished doesn't decide whether its file is copied: a
 % file on the rig is copied at any age. Sessions leave this list once they are
@@ -44,7 +47,7 @@ to_copy = (acquisition.SessionStarted - behavior.TowersSession - never_towers) &
 session_info = fetch(to_copy, '*');
 ingested = fetch(to_copy & proj(acquisition.Session));
 ingested_ids = arrayfun(@session_id, ingested, 'UniformOutput', false);
-cup_folder = rig_folder_on_cup(location);
+behavior_root = behavior_root_on_cup();
 
 final_status = 1;
 failures = {};
@@ -79,27 +82,31 @@ for i=1:length(session_info)
     end
 
     recent = session_date >= oldest_checked;
-    maybe_aborted = ~session_info(i).is_finished && session_date <= latest_aborted && ...
-        ~ismember(session_id(session_info(i)), ingested_ids);
+    maybe_aborted = ~isempty(behavior_root) && ~session_info(i).is_finished && ...
+        session_date <= latest_aborted && ~ismember(session_id(session_info(i)), ingested_ids);
     if ~(recent || maybe_aborted)
         continue
     end
     try
         [~, new_remote_file] = lab.utils.get_path_from_official_dir(session_info(i).new_remote_path_behavior_file);
-        on_cup = ~isempty(new_remote_file) && isfile(new_remote_file);
         reason = '';
         if isempty(new_remote_file)
             reason = ' (cup path not resolved)';
         end
     catch err
-        on_cup = false;
+        new_remote_file = '';
         reason = sprintf(' (cup path not resolved: %s)', err.message);
     end
-    if on_cup
+    % Only a file that belongs under the reachable behavior folder can be
+    % known to be missing.
+    can_flag = maybe_aborted && isempty(reason) && is_under(new_remote_file, behavior_root);
+    if ~(recent || can_flag)
         continue
     end
-    if maybe_aborted && ~isempty(cup_folder) && isempty(reason) && ...
-            startsWith(lower(new_remote_file), lower(cup_folder))
+    if ~isempty(new_remote_file) && isfile(new_remote_file)
+        continue
+    end
+    if can_flag
         session_key = struct('subject_fullname', session_info(i).subject_fullname, ...
             'session_date', session_info(i).session_date, ...
             'session_number', session_info(i).session_number);
@@ -126,17 +133,26 @@ function id = session_id(row)
 end
 
 
-function cup_folder = rig_folder_on_cup(location)
-% The rig's default folder on cup, as lab.Location records it, when it can be
-% reached from here; '' otherwise.
-    cup_folder = '';
+function root = behavior_root_on_cup()
+% The folder on cup that holds every behavior file (BehaviorRootDataDir, where
+% create_new_behavior_filename puts them), when it can be reached from here;
+% '' otherwise, and then nothing is flagged.
+    root = '';
     try
-        bucket_path = fetch1(lab.Location & struct('location', location), 'bucket_default_path');
-        [~, local_path] = lab.utils.get_path_from_official_dir(bucket_path);
+        custom = lab.utils.get_dj_custom_variables();
+        [~, local_path] = lab.utils.get_path_from_official_dir(custom.BehaviorRootDataDir);
         if ~isempty(local_path) && isfolder(local_path)
-            cup_folder = local_path;
+            root = local_path;
         end
     catch
         % Unknown: nothing is flagged.
     end
+end
+
+
+function under = is_under(path, folder)
+% Whether path is inside folder, whatever the separators and case.
+    normalize = @(p) lower(regexprep(strrep(p, '\', '/'), '/+$', ''));
+    under = ~isempty(path) && ~isempty(folder) && ...
+        startsWith(normalize(path), [normalize(folder) '/']);
 end
