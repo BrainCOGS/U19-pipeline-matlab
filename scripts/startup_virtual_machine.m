@@ -9,10 +9,15 @@ virmen_dir = fullfile(fileparts(u19_pipeline_dir), 'ViRMEn');
 addpath (genpath(fullfile(virmen_dir)));
 rmpath  (genpath(fullfile(virmen_dir, '.git')));
 
-%Try to pull latest changes on repo
+%Try to pull latest changes on repo. Fast-forward only, without --autostash:
+%local edits that clash with upstream make the pull fail instead of leaving
+%conflict markers in the tree; the code that is checked out is used.
 cd(u19_pipeline_dir);
 try
-    [status,info] = system('git pull --autostash');
+    [status,info] = system('git pull --ff-only');
+    if status ~= 0
+        warning('git pull --ff-only failed (status %d), using the checked-out code:\n%s', status, info)
+    end
 catch err
     displayException(err);
     warning('Pulling latest changes was not possible')
