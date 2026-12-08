@@ -32,6 +32,19 @@ function ok = send_slack_notification_rich(webhook_name, varargin)
 %       'title', 'Critical Error', ...
 %       'error_info', error_info);
 
+    % Bad arguments (e.g. a section whose text isn't char) are a warning too:
+    % callers rely on this never throwing.
+    try
+        ok = send_message(webhook_name, varargin{:});
+    catch e
+        ok = false;
+        warning('SlackNotification:BuildFailed', ...
+            'Could not build the rich Slack notification: %s', e.message);
+    end
+end
+
+
+function ok = send_message(webhook_name, varargin)
     % Constants
     HTTP_TIMEOUT_SECONDS = 10;
     ok = false;

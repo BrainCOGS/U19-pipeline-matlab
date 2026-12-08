@@ -212,6 +212,13 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'ok must be set only after webwrite succeeds');
         end
 
+        function testSlackSenderNeverThrows(testCase)
+            % Bad arguments are a warning and false, as the callers expect.
+            ok = testCase.verifyWarning(@() send_slack_notification_rich( ...
+                'no_such_webhook', 'title', 5), 'SlackNotification:BuildFailed');
+            testCase.verifyFalse(ok);
+        end
+
         % ---- collate_messages: one message for many copy failures ----
 
         function testCollateMessagesListsEveryFailureUpToTheCap(testCase)
@@ -262,39 +269,43 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'once'));
         end
 
-        function testSessionsWithoutAFileAreNotRetriedForever(testCase)
-            % Nothing marks them invalid any more. Unfinished sessions (mostly
-            % aborted runs) are retried for 60 days only, the same window
-            % everywhere: acquisition.Session, the copy job and the alert.
-            [restriction, unfinished_days] = lab.utils.session_retry_window();
-            testCase.verifyEqual(restriction, ...
-                '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)');
-            testCase.verifyEqual(unfinished_days, 60);
+        function testRetryDoesNotDependOnIsFinished(testCase)
+            % The rig sets is_finished only after its own database insert
+            % succeeds, so a saved session can be unfinished. Whether a session
+            % is retried, copied or reported must not depend on it.
             code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
             testCase.verifyNotEmpty(regexp(code, ['keySource = +acquisition\.SessionStarted & ' ...
-                'struct\(''invalid_session'', 0\) & \.\.\.\s*lab\.utils\.session_retry_window\(\);'], 'once'));
+                'struct\(''invalid_session'', 0\);'], 'once'));
+            testCase.verifyEmpty(strfind(code, 'is_finished'));
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
-            testCase.verifySubstring(code, ...
-                '[retry_window, recent_days] = lab.utils.session_retry_window();');
+            testCase.verifyEmpty(regexp(code, 'fetch\([^;]*is_finished', 'once'), ...
+                'the copy job leaves out files of unfinished sessions');
             testCase.verifyNotEmpty(regexp(code, ...
-                'fetch\(\(\(acquisition\.SessionStarted\) - behavior\.TowersSession\) & key & \.\.\.\s*retry_window,', ...
+                'elseif datetime\(session_info\(i\)\.session_date\) >= oldest_checked', 'once'), ...
+                'the copy job looks for every missing file ever on cup each night');
+        end
+
+        function testCopyListDrains(testCase)
+            % Bad sessions never get a TowersSession; they leave the copy
+            % job's list after 60 days instead of being checked for ever.
+            code = TestSessionMissingRecords.source( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m');
+            testCase.verifyNotEmpty(regexp(code, ['old_bad_sessions = proj\(acquisition\.Session & ' ...
+                '''is_bad_session = 1'' & \.\.\.\s*sprintf\(''session_date < CURDATE\(\) - INTERVAL %d DAY'', RECENT_DAYS\)\);'], ...
                 'once'));
-            testCase.verifyNotEmpty(regexp(code, ...
-                'elseif session_info\(i\)\.is_finished && \.\.\.\s*datetime\(session_info\(i\)\.session_date\) >= oldest_checked', ...
-                'once'), 'the copy job looks for every missing file ever on cup each night');
+            testCase.verifySubstring(code, ['session_info = fetch((acquisition.SessionStarted - ' ...
+                'behavior.TowersSession - old_bad_sessions) & key, ''*'');']);
         end
 
         function testRetriedSessionsAreAlwaysReported(testCase)
-            % Finished sessions are retried with no age limit, so the alert
-            % has none either, and it lists only what the pipeline retries:
-            % nothing is retried with nobody told, and nothing stays in the
-            % alert that populate can no longer fix.
+            % Sessions are retried with no age limit, so the alert has none
+            % either: nothing is retried with nobody told.
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifySubstring(code, 'addParameter(p, ''max_age_days'', Inf');
             testCase.verifySubstring(code, 'if isfinite(opt.max_age_days)');
-            testCase.verifyNotEmpty(regexp(code, ['started = acquisition\.SessionStarted & window & ' ...
-                '''invalid_session = 0'' & \.\.\.\s*lab\.utils\.session_retry_window\(\);'], 'once'));
+            testCase.verifySubstring(code, ...
+                'started = acquisition.SessionStarted & window & ''invalid_session = 0'';');
         end
 
         function testEveryTaskIsIngestedAndReported(testCase)
@@ -353,8 +364,37 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % Printed errors never reached populate_tables' report.
             code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
             testCase.verifyEmpty(strfind(code, 'disp(err.message)'));
-            testCase.verifyNotEmpty(regexp(code, ['catch err\s*throw\(addCause\(MException\(' ...
-                '''acquisition:Session:InsertFailed'''], 'once'));
+            testCase.verifyNotEmpty(regexp(code, ['insertSessionRowFromFile_Towers\(key, data\.log\);\s*' ...
+                'catch err\s*throw\(addCause\(MException\(''acquisition:Session:InsertFailed'''], 'once'));
+            % A file that isn't a behavior file says so in the report too.
+            testCase.verifyNotEmpty(regexp(code, ...
+                'error\(''acquisition:Session:NotABehaviorFile''', 'once'));
+        end
+
+        function testFollowUpFailuresDoNotBlockTheSession(testCase)
+            % Water, manipulations, subtasks and video only warn, as before,
+            % so a failure there doesn't roll back the session row.
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            testCase.verifyNotEmpty(regexp(code, ['insertSessionDetailsFromFile_Towers\(key, data\.log\);\s*' ...
+                'catch err\s*warning\(''acquisition:Session:DetailsFailed'''], 'once'));
+            % The rig's end-of-training insert still does both.
+            testCase.verifyNotEmpty(regexp(code, ['function insertSessionFromFile_Towers\(self,key,log\)\s*' ...
+                'self\.insertSessionRowFromFile_Towers\(key, log\);\s*' ...
+                'self\.insertSessionDetailsFromFile_Towers\(key, log\);'], 'once'));
+            % insert() must stay in the row step, and the water update in the details.
+            row = regexp(code, 'function insertSessionRowFromFile_Towers.*?(?=function insertSessionDetailsFromFile_Towers)', ...
+                'match', 'once');
+            testCase.verifyNotEmpty(strfind(row, 'insert(acquisition.Session, key)'));
+            testCase.verifyEmpty(strfind(row, 'updateWaterEarnedFromFile'));
+        end
+
+        function testSessionReadsOnlyTheLog(testCase)
+            % A file without a log variable isn't loaded in full every run.
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            testCase.verifySubstring(code, 'lab.utils.read_behavior_file(key, [], true);');
+            code = TestSessionMissingRecords.source('schemas/+lab/+utils/read_behavior_file.m');
+            testCase.verifySubstring(code, 'if only_log || data_dir.task == "Towers"');
+            testCase.verifySubstring(code, 'if nargin < 2 || (isnumeric(data_dir) && isempty(data_dir))');
         end
 
         function testMalformedStateIsIgnored(testCase)
@@ -380,7 +420,6 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 testCase.recorder(calls));
             text = TestSessionMissingRecords.option(calls('call1'), 'text');
             testCase.verifySubstring(text, 'at least 3 days after they ran');
-            testCase.verifySubstring(text, 'Unfinished sessions are retried, and listed, for 60 days only.');
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifySubstring(code, 'window = sprintf(''session_date <= "%s"''');
         end
@@ -431,7 +470,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'utils/miscelaneous/collate_messages.m', ...
                      'utils/miscelaneous/send_slack_notification_rich.m', ...
                      'schemas/+lab/+utils/read_behavior_file.m', ...
-                     'schemas/+lab/+utils/session_retry_window.m'};
+                     'scripts/populate_schedule_for_tomorrow.m'};
             for i = 1:numel(files)
                 messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));
                 bad = regexp({messages.message}, 'Parse error|unterminated|Invalid', 'once');

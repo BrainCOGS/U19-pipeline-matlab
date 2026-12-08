@@ -1,8 +1,10 @@
-function [status,data] = read_behavior_file(key, data_dir)
+function [status,data] = read_behavior_file(key, data_dir, only_log)
 %read_behavior_file, read information from behavioral file
 % Inputs
 % key      = Session key (must be only one session)
 % data_dir = Not used, directory where behavior file is located, leave empty
+% only_log = load only the log variable, whatever the task (default false:
+%            only Towers files are loaded that way)
 % Outputs
 % status   = 1 if read was successfull 0 otherwise
 % data     = beahvior file data structure 
@@ -13,7 +15,11 @@ data = [];
 status = 0;
 
 %Get data directory
-if nargin < 2
+if nargin < 3
+    only_log = false;
+end
+% [] (not an empty fetch result) means "look it up", so only_log can be passed.
+if nargin < 2 || (isnumeric(data_dir) && isempty(data_dir))
     data_dir = fetch(acquisition.SessionStarted & key, 'task', 'new_remote_path_behavior_file');
 end
 
@@ -35,7 +41,7 @@ try
     % Get final path for this specific system
     [~, filepath] = lab.utils.get_path_from_official_dir(data_dir.new_remote_path_behavior_file);
     % All towers task behavior files have a log variable
-    if data_dir.task == "Towers"
+    if only_log || data_dir.task == "Towers"
         data = load(filepath,'log');
         status = 1;
     else

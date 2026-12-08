@@ -77,7 +77,13 @@ function populate_schedule_for_tomorrow()
     catch err
         % What happened before the error is still sent; populate_tables
         % reports the error itself.
-        report_schedule_population(schedule_report(notes, failure_summary, failures));
+        % A failure to report must not replace the error being rethrown.
+        try
+            report_schedule_population(schedule_report(notes, failure_summary, failures));
+        catch report_err
+            warning('populate_schedule_for_tomorrow:ReportFailed', ...
+                'Could not report what was collected before the error: %s', report_err.message);
+        end
         rethrow(err);
     end
 

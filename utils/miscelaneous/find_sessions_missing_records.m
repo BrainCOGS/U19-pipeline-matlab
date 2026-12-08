@@ -16,17 +16,19 @@ function missing = find_sessions_missing_records(varargin)
 %   invalid_session / is_bad_session by hand when the session really is bad,
 %   which takes it out of the list.
 %
-%   Only sessions the pipeline still retries are checked
-%   (lab.utils.session_retry_window): finished sessions of any age, and
-%   unfinished ones for 60 days. So the alert lists what populate can still
-%   fix, and nothing is retried with nobody told.
+%   There is no age limit by default: the pipeline retries these sessions
+%   for ever, so they stay in the alert until they are ingested or flagged,
+%   rather than being retried with nobody told.
 %
 %   Left out: unfinished sessions (is_finished = 0) with no acquisition.Session
 %   and no behavior file on cup. These are runs aborted before ViRMEn saved a
 %   file (most of the sessions once marked invalid), so there is nothing to
-%   copy or ingest. An unfinished session whose file is on cup is listed. A
-%   file still on the rig is the copy job's to send, and it alerts when the
-%   copy fails.
+%   copy or ingest. An unfinished session whose file is on cup is listed: the
+%   rig sets is_finished only after its own database insert succeeds, so a
+%   saved session can be unfinished. A file still on the rig is the copy
+%   job's to send, at any age, and it alerts when the copy fails. Only a
+%   session that saved a file which then never reached cup and was lost from
+%   the rig looks like an aborted run and isn't listed.
 %
 %   Name-value options:
 %     'min_age_days'           days before a session is expected to be done (3)
@@ -60,8 +62,7 @@ function missing = find_sessions_missing_records(varargin)
 
     % Every check is restricted to these, so flagging a session
     % invalid_session (or is_bad_session below) takes it out of the alert.
-    started = acquisition.SessionStarted & window & 'invalid_session = 0' & ...
-        lab.utils.session_retry_window();
+    started = acquisition.SessionStarted & window & 'invalid_session = 0';
     towers = acquisition.Session & proj(started) & 'is_bad_session = 0' & ...
         struct('task', 'Towers');
     % Good blocks of sessions with a TowersSession, compared block by block so
