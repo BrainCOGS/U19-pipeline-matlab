@@ -38,7 +38,6 @@ classdef SessionManipulation < dj.Manual
             
             opto_sessions = 0;
             for i=1:length(prev_sessions)
-                [opto_sessions i length(prev_sessions)]
                 [status, data] = lab.utils.read_behavior_file(prev_sessions(i));
                 if status
                     log = data.log;
@@ -52,7 +51,9 @@ classdef SessionManipulation < dj.Manual
                     end
                 end
             end
-            
+            fprintf('Optogenetic sessions: %d new of %d sessions read\n', ...
+                opto_sessions, length(prev_sessions));
+
             
         end
     end
