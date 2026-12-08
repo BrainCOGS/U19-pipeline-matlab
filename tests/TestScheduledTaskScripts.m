@@ -197,5 +197,39 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
             end
         end
 
+
+        function testCronWrapperWorksWithOldFailureHandler(testCase)
+        % cron_failure_pause/resume exist only in cron_failure_handler.sh from
+        % U19-pipeline-python#235 on. With an older prod Python checkout the
+        % wrapper died with "cron_failure_pause: command not found" (exit 127)
+        % before populate ran, so it defines them when they are missing.
+            lines = TestScheduledTaskScripts.read_lines( ...
+                fullfile('scripts', 'call_u19_night_cronjob.sh'));
+            fallback = TestScheduledTaskScripts.find_line(lines, '^\s*cron_failure_pause\(\)');
+            first_call = TestScheduledTaskScripts.find_line(lines, '^cron_failure_pause\s*$');
+            testCase.assertNotEmpty(fallback, ...
+                'The wrapper has no fallback cron_failure_pause for older handlers.');
+            testCase.verifyNotEmpty(TestScheduledTaskScripts.find_line(lines, '^\s*cron_failure_resume\(\)'), ...
+                'The wrapper has no fallback cron_failure_resume for older handlers.');
+            testCase.verifyLessThan(fallback, first_call);
+        end
+
+        function testPullsDontAutostash(testCase)
+        % git pull --autostash applies the stashed local edits after the pull;
+        % when they clash with upstream it leaves conflict markers in the tree
+        % and still exits 0, and MATLAB then runs on the broken files. The
+        % nightly pulls are fast-forward only and a failed pull is reported.
+            files = {fullfile('scripts', 'call_u19_night_cronjob.sh'), ...
+                     fullfile('scripts', 'startup_virtual_machine.m')};
+            for i = 1:numel(files)
+                lines = TestScheduledTaskScripts.read_lines(files{i});
+                code = regexprep(lines, '^\s*(#|%).*$', '');
+                testCase.verifyEmpty(TestScheduledTaskScripts.find_line(code, 'autostash'), ...
+                    sprintf('%s pulls with --autostash.', files{i}));
+                testCase.verifyNotEmpty(TestScheduledTaskScripts.find_line(code, 'git pull --ff-only'), ...
+                    sprintf('%s no longer pulls with --ff-only.', files{i}));
+            end
+        end
+
     end
 end
