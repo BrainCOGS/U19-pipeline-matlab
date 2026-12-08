@@ -57,30 +57,29 @@ classdef SessionBlock < dj.Imported
             for iBlock = 1:length(log.block)
                 block_tuple = key;
                 block_tuple.block = iBlock;
-                
-                %Concatenate info from all blocks before insert
-                block_struct(iBlock) = block_tuple;
-                
+
                 nTrials = length([log.block(iBlock).trial.choice]);
                 for itrial = 1:nTrials
                     trial_tuple = block_tuple;
                     trial_tuple.trial_idx = itrial;
-                    
+
                     %Concatenate info from all trials before insert
                     total_trials = total_trials + 1;
                     trial_struct(total_trials) = trial_tuple;
-                    
+
                 end
-                
+
+                %A block without trials is a bad block
+                block_tuple.is_bad_block = double(nTrials == 0);
+
+                %Concatenate info from all blocks before insert
+                block_struct(iBlock) = block_tuple;
+
             end
 
-            if nTrials == 0
-                block_struct.is_bad_block = 1;
-            end
-            
             %Single insert for all session
             self.insert(block_struct);
-            if ~startsWith(block_struct(1).subject_fullname, 'testuser')
+            if total_trials > 0 && ~startsWith(key.subject_fullname, 'testuser')
                 insert(acquisition.SessionBlockTrial, trial_struct)
             end
             
