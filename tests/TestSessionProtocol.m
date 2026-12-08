@@ -68,5 +68,25 @@ classdef TestSessionProtocol < matlab.unittest.TestCase
             testCase.verifyEqual(lab.utils.log_value_text([]), '');
             testCase.verifyEqual(lab.utils.log_value_text(''), '');
         end
+
+        function other_value_types(testCase)
+            % Values that aren't names still give one row of text, so the
+            % concatenation that builds session_protocol can't fail.
+            testCase.verifyEqual(lab.utils.log_value_text({'a', 'bc'}), 'a,bc');
+            testCase.verifyEqual(lab.utils.log_value_text(["a", "bc"]), 'a,bc');
+            testCase.verifyEqual(lab.utils.log_value_text(['ab'; 'cd']), 'ab,cd');
+            testCase.verifyEqual(lab.utils.log_value_text(3), '3');
+            testCase.verifyEqual(lab.utils.log_value_text([1 2]), '[1 2]');
+            testCase.verifyEqual(lab.utils.log_value_text(true), 'true');
+            testCase.verifyError(@() lab.utils.log_value_text(struct('a', 1)), ...
+                'lab:utils:log_value_text:UnsupportedType');
+        end
+
+        function name_saved_as_cell(testCase)
+            log = TestSessionProtocol.behaviorLog('', @VMR_Visual2Tactile_NLight_AOtest);
+            log.version.name = {'vmr_A', 'vmr_B'};
+            testCase.verifyEqual(TestSessionProtocol.sessionProtocol(log), ...
+                'vmr_tactile2visual_NLight_AOtest.m vmr_A,vmr_B.mat VMR_Visual2Tactile_NLight_AOtest');
+        end
     end
 end
