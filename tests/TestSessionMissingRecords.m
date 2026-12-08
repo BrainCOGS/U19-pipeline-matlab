@@ -256,19 +256,35 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % Both types' failures are collated together, so the alert stays
             % within Slack's size limit.
             testCase.verifyNotEmpty(regexp(code, 'collate_messages\(copy_failures', 'once'));
+            % An error copying one type doesn't drop the other type's failures.
+            testCase.verifyNotEmpty(regexp(code, ...
+                'try\s*\[final_status, ~, failures\] = copy_remote_video_files\(rig, video_type\{1\}\);\s*catch copy_err', ...
+                'once'));
         end
 
         function testSessionsWithoutAFileAreNotRetriedForever(testCase)
-            % Nothing marks them invalid any more, so the queries that used to
-            % rely on that are bounded instead.
+            % Nothing marks them invalid any more. Unfinished sessions (aborted
+            % runs, left out of the alert) are retried for 60 days only, and
+            % only Towers sessions, whose files acquisition.Session reads.
             code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
-            testCase.verifySubstring(code, ...
-                '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)');
+            testCase.verifyNotEmpty(regexp(code, ['keySource = +acquisition\.SessionStarted & ' ...
+                'struct\(''invalid_session'', 0\) & \.\.\.\s*struct\(''task'', ''Towers''\) & \.\.\.\s*' ...
+                '''\(is_finished = 1 OR session_date >= CURDATE\(\) - INTERVAL 60 DAY\)'''], 'once'));
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
+            testCase.verifySubstring(code, ...
+                '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL %d DAY)');
             testCase.verifyNotEmpty(regexp(code, ...
                 'elseif session_info\(i\)\.is_finished && \.\.\.\s*datetime\(session_info\(i\)\.session_date\) >= oldest_checked', ...
                 'once'), 'the copy job looks for every missing file ever on cup each night');
+        end
+
+        function testRetriedSessionsAreAlwaysReported(testCase)
+            % Finished sessions are retried with no age limit, so the alert
+            % has none either: nothing is retried with nobody told.
+            code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
+            testCase.verifySubstring(code, 'addParameter(p, ''max_age_days'', Inf');
+            testCase.verifySubstring(code, 'if isfinite(opt.max_age_days)');
         end
 
         function testAbortedRunsAndOtherTasksAreNotReported(testCase)
@@ -276,6 +292,21 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyNotEmpty(regexp(code, ...
                 'started = acquisition\.SessionStarted [^\n]*struct\(''task'', ''Towers''\)', 'once'));
             testCase.verifyNotEmpty(regexp(code, 'if is_aborted_run\(row\)\s*continue', 'once'));
+        end
+
+        function testStateSurvivesReboots(testCase)
+            code = TestSessionMissingRecords.source('utils/miscelaneous/report_sessions_missing_records.m');
+            testCase.verifySubstring(code, 'fullfile(prefdir, ''u19_sessions_missing_records.mat'')');
+        end
+
+        function testUnreadableFileMessagesDoNotThrow(testCase)
+            % Their own error replaced the real one (an undefined variable).
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            testCase.verifyEmpty(strfind(code, 'acqsession_file'));
+            code = TestSessionMissingRecords.source('schemas/+lab/+utils/read_behavior_file.m');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'filepath = data_dir\.new_remote_path_behavior_file;\s*try', 'once'), ...
+                'filepath must be set before the try that prints it');
         end
 
         function testFigCopyDoesNotHideAFailedBehaviorCopy(testCase)
@@ -307,7 +338,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'utils/miscelaneous/find_sessions_missing_records.m', ...
                      'utils/miscelaneous/report_sessions_missing_records.m', ...
                      'utils/miscelaneous/collate_messages.m', ...
-                     'utils/miscelaneous/send_slack_notification_rich.m'};
+                     'utils/miscelaneous/send_slack_notification_rich.m', ...
+                     'schemas/+lab/+utils/read_behavior_file.m'};
             for i = 1:numel(files)
                 messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));
                 bad = regexp({messages.message}, 'Parse error|unterminated|Invalid', 'once');

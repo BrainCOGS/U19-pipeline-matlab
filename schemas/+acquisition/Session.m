@@ -23,11 +23,14 @@ classdef Session < dj.Imported
     
     properties
         % Sessions without a readable file are retried every run instead of
-        % being marked invalid. Unfinished ones (mostly runs aborted before a
-        % file was saved) are retried for 60 days only, the window
-        % find_sessions_missing_records reports on. The date is computed by
-        % the database on each query, so it never goes stale.
+        % being marked invalid, and find_sessions_missing_records keeps
+        % reporting them until they are ingested or flagged by hand. Only
+        % Towers sessions: makeTuples reads Towers files only. Unfinished
+        % sessions (mostly runs aborted before a file was saved, which the
+        % alert leaves out) are retried for 60 days only. The date is
+        % computed by the database on each query, so it never goes stale.
         keySource =  acquisition.SessionStarted & struct('invalid_session', 0) & ...
+            struct('task', 'Towers') & ...
             '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)';
     end
  
@@ -44,7 +47,8 @@ classdef Session < dj.Imported
                         log = data.log;
                         self.insertSessionFromFile_Towers(key, log);
                     else
-                        disp(['File does not match expected Towers behavioral file: ', acqsession_file])
+                        fprintf('File does not match expected Towers behavioral file: %s %s #%d\n', ...
+                            key.subject_fullname, key.session_date, key.session_number);
                     end
                 catch err
                     disp(err.message)

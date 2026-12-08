@@ -28,7 +28,14 @@ try
     % collated together so the alert stays within Slack's size limit.
     copy_failures = {};
     for video_type = {'pupillometry', 'posture_tracking'}
-        [final_status, ~, failures] = copy_remote_video_files(rig, video_type{1});
+        % An error in one type is reported with the other type's failures
+        % instead of replacing them.
+        try
+            [final_status, ~, failures] = copy_remote_video_files(rig, video_type{1});
+        catch copy_err
+            final_status = 0;
+            failures = {sprintf('Unhandled error: %s', copy_err.message)};
+        end
         if ~final_status
             copy_failures = [copy_failures, strcat({[video_type{1} ': ']}, failures)]; %#ok<AGROW>
         else

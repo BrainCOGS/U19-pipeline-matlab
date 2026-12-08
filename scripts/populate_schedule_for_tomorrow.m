@@ -2,77 +2,83 @@ function populate_schedule_for_tomorrow()
 
     % This is the nightly update command for the scheduler
 
-    today = datetime('now','Format','yyyy-MM-dd');
-    today_str = char(today);
-    query = struct;
-    query.date = today_str;
-
-    one_date = fetch(scheduler.Schedule & 'subject_fullname is not NULL' & query,'*');
-    tomorrow = char(today + caldays(1));
-
     % Everything worth telling is collected here and sent at the end as one
     % message per channel (report_schedule_population), not one per event.
+    % It is also sent when a later step throws, so it isn't lost.
     notes = {};
     failure_summary = {};
     failures = {};
 
-    % If today's schedule is empty, look back up to 5 days for a non-empty source
-    if isempty(one_date)
-        found = false;
-        for k = 1:5
-            candidate_date = today - caldays(k);
-            candidate_str = char(candidate_date);
-            try
-                candidate_entries = fetch(scheduler.Schedule & sprintf('date="%s" AND subject_fullname IS NOT NULL', candidate_str), '*');
-                n_entries = numel(candidate_entries);
-            catch
-                n_entries = 0;
-            end
+    try
+        today = datetime('now','Format','yyyy-MM-dd');
+        today_str = char(today);
+        query = struct;
+        query.date = today_str;
 
-            if n_entries > 0
-                notes{end+1} = sprintf('Today (%s) was empty — re-populated from %s (%d entries).', today_str, candidate_str, n_entries); %#ok<AGROW>
+        one_date = fetch(scheduler.Schedule & 'subject_fullname is not NULL' & query,'*');
+        tomorrow = char(today + caldays(1));
 
-                % First try to populate today from candidate
-                [candidate_entries(:).date] = deal(today_str);
-                [fcount, today_failures] = attempt_insert_schedule(candidate_entries);
-
-                if fcount == 0
-                    % If successful, fetch today's entries to use as source for tomorrow
-                    one_date = fetch(scheduler.Schedule & sprintf('date="%s" AND subject_fullname IS NOT NULL', today_str), '*');
-                else
-                    notes{end+1} = sprintf('Failed to populate today (%s) from %s: %d failures', today_str, candidate_str, fcount); %#ok<AGROW>
-                    failure_summary{end+1} = sprintf('Today (%s), copied from %s: *%d out of %d* failed', today_str, candidate_str, fcount, n_entries); %#ok<AGROW>
-                    failures = [failures today_failures]; %#ok<AGROW>
-                    % Use candidate entries directly for tomorrow
-                    [candidate_entries(:).date] = deal(tomorrow);
-                    one_date = candidate_entries;
+        % If today's schedule is empty, look back up to 5 days for a non-empty source
+        found = ~isempty(one_date);
+        if ~found
+            for k = 1:5
+                candidate_date = today - caldays(k);
+                candidate_str = char(candidate_date);
+                try
+                    candidate_entries = fetch(scheduler.Schedule & sprintf('date="%s" AND subject_fullname IS NOT NULL', candidate_str), '*');
+                    n_entries = numel(candidate_entries);
+                catch
+                    n_entries = 0;
                 end
 
-                found = true;
-                break;
+                if n_entries > 0
+                    notes{end+1} = sprintf('Today (%s) was empty — re-populated from %s (%d entries).', today_str, candidate_str, n_entries); %#ok<AGROW>
+
+                    % First try to populate today from candidate
+                    [candidate_entries(:).date] = deal(today_str);
+                    [fcount, today_failures] = attempt_insert_schedule(candidate_entries);
+
+                    if fcount == 0
+                        % If successful, fetch today's entries to use as source for tomorrow
+                        one_date = fetch(scheduler.Schedule & sprintf('date="%s" AND subject_fullname IS NOT NULL', today_str), '*');
+                    else
+                        notes{end+1} = sprintf('Failed to populate today (%s) from %s: %d failures', today_str, candidate_str, fcount); %#ok<AGROW>
+                        failure_summary{end+1} = sprintf('Today (%s), copied from %s: *%d out of %d* failed', today_str, candidate_str, fcount, n_entries); %#ok<AGROW>
+                        failures = [failures today_failures]; %#ok<AGROW>
+                        % Use candidate entries directly for tomorrow
+                        [candidate_entries(:).date] = deal(tomorrow);
+                        one_date = candidate_entries;
+                    end
+
+                    found = true;
+                    break;
+                end
             end
         end
 
         if ~found
             notes{end+1} = sprintf('No schedule entries found for today (%s) nor in previous five days — nothing to insert for %s.', today_str, tomorrow);
-            report_schedule_population(schedule_report(notes, failure_summary, failures));
-            return;
+        else
+            % Prepare entries for tomorrow
+            [one_date(:).date] = deal(tomorrow);
+            [one_date(:).level] = deal(0);
+            [one_date(:).sublevel] = deal(0);
+
+            % Insert using helper which will perform bulk then individual inserts
+            [failed_count, failed_entries] = attempt_insert_schedule(one_date);
+
+            if failed_count > 0
+                failure_summary{end+1} = sprintf('Tomorrow (%s): *%d out of %d* failed', tomorrow, failed_count, length(one_date));
+                failures = [failures failed_entries];
+            else
+                fprintf('All entries inserted successfully.\n');
+            end
         end
-    end
-
-    % Prepare entries for tomorrow
-    [one_date(:).date] = deal(tomorrow);
-    [one_date(:).level] = deal(0);
-    [one_date(:).sublevel] = deal(0);
-
-    % Insert using helper which will perform bulk then individual inserts
-    [failed_count, failed_entries] = attempt_insert_schedule(one_date);
-
-    if failed_count > 0
-        failure_summary{end+1} = sprintf('Tomorrow (%s): *%d out of %d* failed', tomorrow, failed_count, length(one_date));
-        failures = [failures failed_entries];
-    else
-        fprintf('All entries inserted successfully.\n');
+    catch err
+        % What happened before the error is still sent; populate_tables
+        % reports the error itself.
+        report_schedule_population(schedule_report(notes, failure_summary, failures));
+        rethrow(err);
     end
 
     % One message to rig_scheduling (notes) and one to dev_notifications

@@ -19,7 +19,11 @@ function sent = report_sessions_missing_records(missing, varargin)
 %     'webhook_name'   lab.SlackWebhooks entry
 %                      (default 'automation_pipeline_error_notification')
 %     'state_file'     remembers the last message between runs
-%                      (default <tempdir>/u19_sessions_missing_records.mat)
+%                      (default <prefdir>/u19_sessions_missing_records.mat:
+%                      MATLAB's settings folder, which survives reboots and
+%                      temp cleanup. Each user and machine running
+%                      populate_tables has its own, and a lost file means
+%                      the alert is sent again on the next run.)
 %     'repeat_days'    calendar days before the same sessions are sent again (1)
 %     'min_age_days'   only for the message text (3)
 %     'mention_users'  Slack ids to mention (default none)
@@ -34,7 +38,7 @@ function sent = report_sessions_missing_records(missing, varargin)
     p = inputParser;
     addParameter(p, 'webhook_name', 'automation_pipeline_error_notification', @ischar);
     addParameter(p, 'state_file', ...
-        fullfile(tempdir, 'u19_sessions_missing_records.mat'), @ischar);
+        fullfile(prefdir, 'u19_sessions_missing_records.mat'), @ischar);
     addParameter(p, 'repeat_days', 1, @isnumeric);
     addParameter(p, 'min_age_days', 3, @isnumeric);
     addParameter(p, 'mention_users', {}, @iscell);
@@ -53,8 +57,7 @@ function sent = report_sessions_missing_records(missing, varargin)
         if ~isempty(last) && ~isempty(last.ids)
             sent = send(opt, 'title', 'Sessions caught up', 'emoji', ':white_check_mark:', ...
                 'text', sprintf(['No session is missing records any more (%d were in ' ...
-                    'the last alert). They were ingested, flagged by hand, or became older ' ...
-                    'than the sessions checked.'], numel(last.ids)));
+                    'the last alert): they were ingested or flagged by hand.'], numel(last.ids)));
             if sent
                 write_state(opt.state_file, {}, opt.now);
             end

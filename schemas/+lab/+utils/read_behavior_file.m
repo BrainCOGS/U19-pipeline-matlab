@@ -29,6 +29,8 @@ if isempty(data_dir)
 end
 
 %Load behavioral file
+% Set before the try so the message below works when the path can't be resolved.
+filepath = data_dir.new_remote_path_behavior_file;
 try
     % Get final path for this specific system
     [~, filepath] = lab.utils.get_path_from_official_dir(data_dir.new_remote_path_behavior_file);

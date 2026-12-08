@@ -7,23 +7,27 @@ function [final_status, msg, missing_files] = copy_remote_behavior_files(locatio
 %                rig nor on cup ('subject date #n: local path'). They are not
 %                marked invalid: the file may be saved elsewhere, and
 %                find_sessions_missing_records alerts about them after 3 days
-%                so someone can decide. Unfinished ones are left out (most are
-%                runs aborted before a file was saved), and so are older ones:
-%                sessions without a file are no longer marked invalid, so
-%                otherwise every one ever would be looked for on cup each night.
+%                so someone can decide. Older ones are only in that alert, so
+%                this job doesn't look for every one ever on cup each night.
+%
+% Sessions without a file are no longer marked invalid, so unfinished ones
+% (mostly runs aborted before a file was saved) are left out after 60 days,
+% as acquisition.Session's key source does. Otherwise they would pile up in
+% this query.
 
-MISSING_FILE_DAYS = 60;   % the window find_sessions_missing_records reports on
+RECENT_DAYS = 60;
 
 %Get sessions that are not yet in behavior DB (most probable not being copied yet
 key = struct();
 key.session_location = location;
 key.invalid_session = 0;
-session_info = fetch(((acquisition.SessionStarted) - behavior.TowersSession) & key,'*');
+session_info = fetch(((acquisition.SessionStarted) - behavior.TowersSession) & key & ...
+    sprintf('(is_finished = 1 OR session_date >= CURDATE() - INTERVAL %d DAY)', RECENT_DAYS), '*');
 
 final_status = 1;
 failures = {};
 missing_files = {};
-oldest_checked = datetime('today') - days(MISSING_FILE_DAYS);
+oldest_checked = datetime('today') - days(RECENT_DAYS);
 % For each of the sessions copy corresponding files
 for i=1:length(session_info)
 

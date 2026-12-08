@@ -14,6 +14,9 @@ function missing = find_sessions_missing_records(varargin)
 %   never flagged automatically: report_sessions_missing_records sends the
 %   list to Slack, and someone fixes the copy or ingestion, or sets
 %   invalid_session / is_bad_session by hand when the session really is bad.
+%   There is no age limit by default: the pipeline keeps retrying these
+%   sessions, so they stay in the alert until they are ingested or flagged
+%   rather than being retried with nobody told.
 %
 %   Left out: unfinished sessions (is_finished = 0) with no acquisition.Session
 %   and no behavior file on cup. These are runs aborted before ViRMEn saved a
@@ -24,7 +27,7 @@ function missing = find_sessions_missing_records(varargin)
 %
 %   Name-value options:
 %     'min_age_days'           days before a session is expected to be done (3)
-%     'max_age_days'           oldest sessions checked, in days (60)
+%     'max_age_days'           oldest sessions checked, in days (Inf: all)
 %     'today'                  for tests (default: today)
 %     'include_test_subjects'  include testuser* subjects (false)
 %     'check_files'            check whether the behavior file is on cup (true)
@@ -35,16 +38,19 @@ function missing = find_sessions_missing_records(varargin)
 
     p = inputParser;
     addParameter(p, 'min_age_days', 3, @isnumeric);
-    addParameter(p, 'max_age_days', 60, @isnumeric);
+    addParameter(p, 'max_age_days', Inf, @isnumeric);
     addParameter(p, 'today', datetime('today'), @(t) isa(t, 'datetime'));
     addParameter(p, 'include_test_subjects', false, @islogical);
     addParameter(p, 'check_files', true, @islogical);
     parse(p, varargin{:});
     opt = p.Results;
 
-    window = sprintf('session_date <= "%s" AND session_date >= "%s"', ...
-        char(opt.today - days(opt.min_age_days), 'yyyy-MM-dd'), ...
-        char(opt.today - days(opt.max_age_days), 'yyyy-MM-dd'));
+    window = sprintf('session_date <= "%s"', ...
+        char(opt.today - days(opt.min_age_days), 'yyyy-MM-dd'));
+    if isfinite(opt.max_age_days)
+        window = sprintf('%s AND session_date >= "%s"', window, ...
+            char(opt.today - days(opt.max_age_days), 'yyyy-MM-dd'));
+    end
     if ~opt.include_test_subjects
         window = [window ' AND subject_fullname NOT LIKE "testuser%"'];
     end

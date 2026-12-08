@@ -116,8 +116,11 @@ The message is sent again when a new session appears, or on the next calendar
 day while sessions are still missing (days, not 24 hours, because the nightly
 run ends at a different time each night). Sessions being ingested send nothing;
 one message says when the list is empty. Unfinished sessions with no file on cup
-(runs aborted before a file was saved) are left out.
-The last message is remembered in `<tempdir>/u19_sessions_missing_records.mat`.
+(runs aborted before a file was saved) are left out. There is no age limit: a session the pipeline
+keeps retrying stays in the message until it is ingested or flagged by hand.
+The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
+(MATLAB's settings folder, which survives reboots). Each user and machine that
+runs `populate_tables` has its own, and a lost file means one extra message.
 
 ```matlab
 report_sessions_missing_records(find_sessions_missing_records());
