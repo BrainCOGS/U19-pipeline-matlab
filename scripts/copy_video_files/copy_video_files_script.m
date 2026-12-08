@@ -24,12 +24,13 @@ try
     % sessions, so a failed connection ends the task.
     connect_scheduled_task_db
 
-    % Both video types are copied first and their failures sent in one alert.
+    % Both video types are copied first and their failures sent in one alert,
+    % collated together so the alert stays within Slack's size limit.
     copy_failures = {};
     for video_type = {'pupillometry', 'posture_tracking'}
-        [final_status, msg] = copy_remote_video_files(rig, video_type{1});
+        [final_status, ~, failures] = copy_remote_video_files(rig, video_type{1});
         if ~final_status
-            copy_failures{end+1} = sprintf('*%s*: %s', video_type{1}, msg); %#ok<SAGROW>
+            copy_failures = [copy_failures, strcat({[video_type{1} ': ']}, failures)]; %#ok<AGROW>
         else
             log_scheduled_task_event(task_name, 'INFO', sprintf( ...
                 'rig=%s: copy_remote_video_files (%s) completed successfully', rig, video_type{1}));
@@ -38,7 +39,7 @@ try
     if ~isempty(copy_failures)
         successful_task = 0;
         notify_scheduled_task_failure(task_name, rig, sprintf( ...
-            'copy_remote_video_files failed:\n%s', strjoin(copy_failures, newline)));
+            'copy_remote_video_files failed:\n%s', collate_messages(copy_failures, 10)));
     end
 catch err
     successful_task = 0;

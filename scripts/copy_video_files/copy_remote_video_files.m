@@ -1,4 +1,7 @@
-function [final_status, msg] = copy_remote_video_files(location, video_type)
+function [final_status, msg, failures] = copy_remote_video_files(location, video_type)
+% final_status  0 if any copy failed
+% msg           every failed copy, collated into one message
+% failures      one line per failed copy, for a caller collating several runs
 
 if nargin == 1
     video_type = 'pupillometry';

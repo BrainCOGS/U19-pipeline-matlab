@@ -28,8 +28,11 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
     end
 
     methods(Static)
-        function record_call(calls, varargin)
+        function ok = record_call(calls, varargin)
+        % Records the call and, like send_slack_notification_rich, returns
+        % true for a message Slack accepted.
             calls(sprintf('call%d', calls.Count + 1)) = varargin;
+            ok = true;
         end
 
         function value = option(args, name)
@@ -129,7 +132,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyEqual(numel(strfind(sections{1}.text, 'no behavior.TowersSession')), 5);
         end
 
-        function testSameSessionsAreSentOncePerRepeatHours(testCase)
+        function testSameSessionsAreSentOncePerDay(testCase)
             calls = containers.Map();
             missing = TestSessionMissingRecords.example_missing();
             testCase.verifyTrue(testCase.report(missing, hours(0), testCase.recorder(calls)));
@@ -138,6 +141,25 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyFalse(testCase.report(missing(1:2), hours(2), testCase.recorder(calls)));
             testCase.verifyTrue(testCase.report(missing, hours(25), testCase.recorder(calls)));
             testCase.verifyEqual(double(calls.Count), 2);
+        end
+
+        function testNightlyRunEndingEarlierStillSends(testCase)
+            % The nightly populate ends at a different time each night: a run
+            % 23.8 hours after the last alert, on the next day, sends it again.
+            calls = containers.Map();
+            missing = TestSessionMissingRecords.example_missing();
+            testCase.verifyTrue(testCase.report(missing, hours(0), testCase.recorder(calls)));
+            testCase.verifyTrue(testCase.report(missing, hours(23.8), testCase.recorder(calls)));
+        end
+
+        function testSessionMovingToALaterTableIsNotNew(testCase)
+            % Session X gains acquisition.Session but SessionBlock fails: it is
+            % being ingested, not a new missing session.
+            calls = containers.Map();
+            missing = TestSessionMissingRecords.example_missing();
+            testCase.verifyTrue(testCase.report(missing, hours(0), testCase.recorder(calls)));
+            missing(3).missing_table = 'acquisition.SessionBlock';
+            testCase.verifyFalse(testCase.report(missing, hours(1), testCase.recorder(calls)));
         end
 
         function testNewMissingSessionIsSentAtOnce(testCase)
@@ -166,6 +188,30 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyTrue(testCase.report(missing, hours(1), testCase.recorder(calls)));
         end
 
+        function testMessageSlackDidNotAcceptIsSentNextRun(testCase)
+            % send_slack_notification_rich doesn't throw when the webhook is
+            % missing or Slack answers with an error: it warns and returns
+            % false. That message must not count as sent.
+            missing = TestSessionMissingRecords.example_missing();
+            testCase.verifyWarning(@() testCase.report(missing, hours(0), ...
+                @(varargin) false), 'report_sessions_missing_records:SlackFailed');
+            calls = containers.Map();
+            testCase.verifyTrue(testCase.report(missing, hours(1), testCase.recorder(calls)));
+
+            % The same for the "caught up" message.
+            testCase.verifyWarning(@() testCase.report(struct([]), hours(2), ...
+                @(varargin) false), 'report_sessions_missing_records:SlackFailed');
+            testCase.verifyTrue(testCase.report(struct([]), hours(3), testCase.recorder(calls)));
+        end
+
+        function testSlackSenderReportsWhetherItSent(testCase)
+            code = TestSessionMissingRecords.source('utils/miscelaneous/send_slack_notification_rich.m');
+            testCase.verifyNotEmpty(regexp(code, '^function ok = send_slack_notification_rich', ...
+                'once', 'lineanchors'));
+            testCase.verifyNotEmpty(regexp(code, 'webwrite\([^\n]*\n\s*ok = true;', 'once'), ...
+                'ok must be set only after webwrite succeeds');
+        end
+
         % ---- collate_messages: one message for many copy failures ----
 
         function testCollateMessagesListsEveryFailureUpToTheCap(testCase)
@@ -178,6 +224,19 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyEmpty(strfind(msg, 'file11.mat'));
             testCase.verifySubstring(msg, '... and 2 more');
             testCase.verifyEqual(collate_messages({}, 10), '');
+        end
+
+        function testCollatedMessageFitsInASlackBlock(testCase)
+            % Slack rejects a block over 3000 characters, and then the alert
+            % is lost. 20 long copy failures (two video types, 10 each).
+            path = ['C:\Data\' repmat('subdir\', 1, 40) 'video.avi'];
+            lines = arrayfun(@(i) sprintf('pupillometry: %s%d: ERROR 5 Access is denied.', path, i), ...
+                1:20, 'UniformOutput', false);
+            msg = collate_messages(lines, 10);
+            testCase.verifyLessThanOrEqual(numel(msg), 2000);
+            testCase.verifySubstring(msg, '20 failure(s)');
+            testCase.verifyNotEmpty(regexp(msg, '\.\.\. and \d+ more$', 'once'));
+            testCase.verifyGreaterThanOrEqual(numel(strfind(msg, 'pupillometry: ')), 5);
         end
 
         % ---- wiring, checked at source level (needs a database to run) ----
@@ -194,6 +253,29 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'scripts/copy_video_files/copy_video_files_script.m');
             testCase.verifyEqual(numel(regexp(code, 'notify_scheduled_task_failure\(')), 2, ...
                 'copy_video_files_script should alert once for copy failures and once for an unhandled error');
+            % Both types' failures are collated together, so the alert stays
+            % within Slack's size limit.
+            testCase.verifyNotEmpty(regexp(code, 'collate_messages\(copy_failures', 'once'));
+        end
+
+        function testSessionsWithoutAFileAreNotRetriedForever(testCase)
+            % Nothing marks them invalid any more, so the queries that used to
+            % rely on that are bounded instead.
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            testCase.verifySubstring(code, ...
+                '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)');
+            code = TestSessionMissingRecords.source( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'elseif session_info\(i\)\.is_finished && \.\.\.\s*datetime\(session_info\(i\)\.session_date\) >= oldest_checked', ...
+                'once'), 'the copy job looks for every missing file ever on cup each night');
+        end
+
+        function testAbortedRunsAndOtherTasksAreNotReported(testCase)
+            code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'started = acquisition\.SessionStarted [^\n]*struct\(''task'', ''Towers''\)', 'once'));
+            testCase.verifyNotEmpty(regexp(code, 'if is_aborted_run\(row\)\s*continue', 'once'));
         end
 
         function testFigCopyDoesNotHideAFailedBehaviorCopy(testCase)
@@ -224,7 +306,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'scripts/populate_tables.m', ...
                      'utils/miscelaneous/find_sessions_missing_records.m', ...
                      'utils/miscelaneous/report_sessions_missing_records.m', ...
-                     'utils/miscelaneous/collate_messages.m'};
+                     'utils/miscelaneous/collate_messages.m', ...
+                     'utils/miscelaneous/send_slack_notification_rich.m'};
             for i = 1:numel(files)
                 messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));
                 bad = regexp({messages.message}, 'Parse error|unterminated|Invalid', 'once');

@@ -112,8 +112,11 @@ records 3 days after they ran (`find_sessions_missing_records`): no
 behavior file on cup (the rig's copy job) and how many have a file that wasn't
 ingested, plus a few examples. The pipeline no longer sets `is_bad_session` or
 `invalid_session` when a file is missing; someone decides from this message.
-The message is sent again when a new session appears or after 24 hours.
-Sessions being ingested send nothing; one message says when all have caught up.
+The message is sent again when a new session appears, or on the next calendar
+day while sessions are still missing (days, not 24 hours, because the nightly
+run ends at a different time each night). Sessions being ingested send nothing;
+one message says when the list is empty. Unfinished sessions with no file on cup
+(runs aborted before a file was saved) are left out.
 The last message is remembered in `<tempdir>/u19_sessions_missing_records.mat`.
 
 ```matlab
@@ -122,8 +125,9 @@ report_sessions_missing_records(find_sessions_missing_records());
 
 ### `collate_messages.m`
 Joins many failures into one alert's text (`N failure(s):` and one line each, the
-rest counted), so a job that fails many times sends one message that names
-every failure. The nightly behavior and video copy jobs use it; the video job
+rest counted, kept under 2000 characters), so a job that fails many times sends
+one message that names the first failures and still fits in a Slack block. The
+nightly behavior and video copy jobs use it; the video job
 sends one alert for both video types.
 
 ### `report_schedule_population.m`
@@ -316,7 +320,10 @@ fetch(lab.SlackGroups, '*')
 ### Message Not Appearing
 - Check webhook URL is valid
 - Verify Slack workspace integration is enabled
-- Check message size (Slack has limits ~40KB)
+- Check message size: Slack rejects a block over 3000 characters, so
+  `send_slack_notification_rich` cuts longer text
+- `send_slack_notification_rich` returns false (with a warning) when the message
+  wasn't sent; it never throws
 
 ### Users/Groups Not Mentioned
 - Verify Slack member/group IDs are correct

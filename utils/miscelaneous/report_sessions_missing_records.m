@@ -9,29 +9,33 @@ function sent = report_sessions_missing_records(missing, varargin)
 %   versus a file on cup that wasn't ingested (populate), and a few examples.
 %
 %   populate_tables calls this every run. A message is sent when a session
-%   appears that the last message didn't list, or after 'repeat_hours' if
-%   sessions are still missing. Sessions being ingested (fewer missing) send
-%   nothing. One message says when all sessions have their records.
+%   appears that the last message didn't list, or on a later calendar day
+%   ('repeat_days') if sessions are still missing. Calendar days, not hours,
+%   so a nightly run that ends a little earlier than the night before still
+%   sends. Sessions being ingested (fewer missing, or a session now missing a
+%   later table) send nothing. One message says when the list is empty.
 %
 %   Name-value options:
 %     'webhook_name'   lab.SlackWebhooks entry
 %                      (default 'automation_pipeline_error_notification')
 %     'state_file'     remembers the last message between runs
 %                      (default <tempdir>/u19_sessions_missing_records.mat)
-%     'repeat_hours'   hours before the same sessions are sent again (24)
+%     'repeat_days'    calendar days before the same sessions are sent again (1)
 %     'min_age_days'   only for the message text (3)
 %     'mention_users'  Slack ids to mention (default none)
-%     'slack_fn'       stand-in for send_slack_notification_rich, for tests
+%     'slack_fn'       sends the message, called like send_slack_notification_rich
+%                      and returning true when Slack accepted it. For tests.
 %     'now'            the current time, for tests
 %
-%   Returns true when a message was sent. Never throws: a Slack failure is a
-%   warning, and the message is sent again on the next run.
+%   Returns true when a message was sent. Never throws: when Slack doesn't
+%   accept the message it is a warning, nothing is remembered, and the message
+%   is sent again on the next run.
 
     p = inputParser;
     addParameter(p, 'webhook_name', 'automation_pipeline_error_notification', @ischar);
     addParameter(p, 'state_file', ...
         fullfile(tempdir, 'u19_sessions_missing_records.mat'), @ischar);
-    addParameter(p, 'repeat_hours', 24, @isnumeric);
+    addParameter(p, 'repeat_days', 1, @isnumeric);
     addParameter(p, 'min_age_days', 3, @isnumeric);
     addParameter(p, 'mention_users', {}, @iscell);
     addParameter(p, 'slack_fn', @send_slack_notification_rich, ...
@@ -48,8 +52,9 @@ function sent = report_sessions_missing_records(missing, varargin)
         fprintf('No sessions missing records\n');
         if ~isempty(last) && ~isempty(last.ids)
             sent = send(opt, 'title', 'Sessions caught up', 'emoji', ':white_check_mark:', ...
-                'text', sprintf('All %d session(s) from the last alert have their records now.', ...
-                    numel(last.ids)));
+                'text', sprintf(['No session is missing records any more (%d were in ' ...
+                    'the last alert). They were ingested, flagged by hand, or became older ' ...
+                    'than the sessions checked.'], numel(last.ids)));
             if sent
                 write_state(opt.state_file, {}, opt.now);
             end
@@ -60,16 +65,17 @@ function sent = report_sessions_missing_records(missing, varargin)
     text = sprintf(['%d session(s) are missing pipeline records more than %d days ' ...
         'after they ran. They are not flagged automatically: fix the copy or ' ...
         'ingestion, or set invalid_session / is_bad_session by hand if a session ' ...
-        'really is bad. Sent again after %g hours if still missing.'], ...
-        numel(missing), opt.min_age_days, opt.repeat_hours);
+        'really is bad. Sent again every %g day(s) while still missing.'], ...
+        numel(missing), opt.min_age_days, opt.repeat_days);
     sections = rig_sections(missing);
     fprintf('%s\n', text);
     for i = 1:numel(sections)
         fprintf('%s\n%s\n', sections{i}.title, sections{i}.text);
     end
 
-    if ~isempty(last) && all(ismember(ids, last.ids)) && ...
-            hours(opt.now - last.sent_at) < opt.repeat_hours
+    days_since = days(dateshift(opt.now, 'start', 'day') - ...
+        dateshift(datetime(last_sent_at(last)), 'start', 'day'));
+    if ~isempty(last) && all(ismember(ids, last.ids)) && days_since < opt.repeat_days
         fprintf('No session beyond the alert sent at %s; not sent again.\n', char(last.sent_at));
         return
     end
@@ -83,13 +89,27 @@ end
 
 
 function ok = send(opt, varargin)
+% True only when Slack accepted the message: send_slack_notification_rich
+% warns instead of throwing, so its result is what says it was delivered.
     try
-        opt.slack_fn(opt.webhook_name, varargin{:});
-        ok = true;
+        ok = isequal(opt.slack_fn(opt.webhook_name, varargin{:}), true);
+        reason = 'Slack did not accept it (see the warning above)';
     catch err
-        warning('report_sessions_missing_records:SlackFailed', ...
-            'Could not send the sessions missing records to Slack: %s', err.message);
         ok = false;
+        reason = err.message;
+    end
+    if ~ok
+        warning('report_sessions_missing_records:SlackFailed', ...
+            'Could not send the sessions missing records to Slack: %s', reason);
+    end
+end
+
+
+function t = last_sent_at(last)
+    if isempty(last)
+        t = NaT;
+    else
+        t = last.sent_at;
     end
 end
 
@@ -139,8 +159,10 @@ end
 
 
 function id = session_id(row)
-    id = sprintf('%s|%s|%d|%s', row.subject_fullname, row.session_date, ...
-        row.session_number, row.missing_table);
+% The session only, so a session moving on to a later missing table (being
+% ingested) isn't counted as new.
+    id = sprintf('%s|%s|%d', row.subject_fullname, row.session_date, ...
+        row.session_number);
 end
 
 

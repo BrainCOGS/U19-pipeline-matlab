@@ -1,4 +1,4 @@
-function send_slack_notification_rich(webhook_name, varargin)
+function ok = send_slack_notification_rich(webhook_name, varargin)
 % SEND_SLACK_NOTIFICATION_RICH Send a rich formatted message to Slack with blocks
 %
 % Args:
@@ -11,6 +11,12 @@ function send_slack_notification_rich(webhook_name, varargin)
 %       'emoji' - Emoji to use in title (default: ':rotating_light:')
 %       'mention_users' - Cell array of slack member IDs to mention
 %       'color' - Color for message accent (not used in blocks API)
+%
+% Returns true when Slack accepted the message, false when it was not sent
+% (webhook missing, database or HTTP error). Never throws.
+%
+% Text longer than Slack allows in one block (3000 characters) is cut, so a
+% long message is still delivered instead of being rejected.
 %
 % Example:
 %   send_slack_notification_rich('rig_scheduling', ...
@@ -28,6 +34,7 @@ function send_slack_notification_rich(webhook_name, varargin)
 
     % Constants
     HTTP_TIMEOUT_SECONDS = 10;
+    ok = false;
 
     % Parse input arguments
     p = inputParser;
@@ -94,7 +101,7 @@ function send_slack_notification_rich(webhook_name, varargin)
     if ~isempty(p.Results.text)
         text_section.type = 'section';
         text_content.type = 'mrkdwn';
-        text_content.text = p.Results.text;
+        text_content.text = fit_block_text(p.Results.text);
         text_section.text = text_content;
         blocks{end+1} = text_section;
     end
@@ -113,6 +120,7 @@ function send_slack_notification_rich(webhook_name, varargin)
                 sec_text.text = section.text;
             end
 
+            sec_text.text = fit_block_text(sec_text.text);
             sec.text = sec_text;
             blocks{end+1} = sec;
         end
@@ -156,7 +164,7 @@ function send_slack_notification_rich(webhook_name, varargin)
             end
         end
 
-        error_text.text = error_str;
+        error_text.text = fit_block_text(error_str);
         error_section.text = error_text;
         blocks{end+1} = error_section;
     end
@@ -184,8 +192,19 @@ function send_slack_notification_rich(webhook_name, varargin)
     try
         % Send the POST request to Slack webhook
         webwrite(webhook_url, message_json, options);
+        ok = true;
         fprintf('Rich Slack notification sent successfully to %s\n', webhook_name);
     catch e
         warning('SlackNotification:SendFailed', 'Failed to send rich Slack notification: %s', e.message);
+    end
+end
+
+
+function text = fit_block_text(text)
+    % Slack rejects a section whose text is over 3000 characters, and then
+    % the whole message is lost.
+    MAX_CHARS = 3000;
+    if numel(text) > MAX_CHARS
+        text = [text(1:MAX_CHARS - 20) newline '_... (truncated)_'];
     end
 end

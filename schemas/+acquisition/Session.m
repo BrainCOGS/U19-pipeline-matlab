@@ -22,7 +22,13 @@ session_comments=''         : varchar(2048)                 # Text to indicate s
 classdef Session < dj.Imported
     
     properties
-        keySource =  acquisition.SessionStarted & struct('invalid_session', 0);
+        % Sessions without a readable file are retried every run instead of
+        % being marked invalid. Unfinished ones (mostly runs aborted before a
+        % file was saved) are retried for 60 days only, the window
+        % find_sessions_missing_records reports on. The date is computed by
+        % the database on each query, so it never goes stale.
+        keySource =  acquisition.SessionStarted & struct('invalid_session', 0) & ...
+            '(is_finished = 1 OR session_date >= CURDATE() - INTERVAL 60 DAY)';
     end
  
     methods(Access=protected)
