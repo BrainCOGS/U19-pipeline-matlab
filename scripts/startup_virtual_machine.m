@@ -12,7 +12,7 @@ rmpath  (genpath(fullfile(virmen_dir, '.git')));
 %Try to pull latest changes on repo
 cd(u19_pipeline_dir);
 try
-    [status,info] = system('git pull');
+    [status,info] = system('git pull --autostash');
 catch err
     displayException(err);
     warning('Pulling latest changes was not possible')
