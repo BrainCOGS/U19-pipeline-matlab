@@ -87,6 +87,15 @@ send_slack_notification_rich('alerts', ...
     'mention_users', tech_ids);
 ```
 
+### `report_schedule_population.m`
+`scripts/populate_schedule_for_tomorrow.m` collects what happened during the
+nightly run and sends it at the end: one `rig_scheduling` message with every
+note (today was empty and was filled from an earlier day, that fill failed, or
+nothing was found to copy) and one `dev_notifications` message, mentioning the
+devs group, with every insert failure (filling today and copying to tomorrow),
+the first 5 in detail. Entries already scheduled for tomorrow aren't inserted
+again.
+
 ### `report_populate_errors.m`
 Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
 `dev_notifications` and mentions the devs group. Each step is collected with
