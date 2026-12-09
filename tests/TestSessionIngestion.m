@@ -3,19 +3,11 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
 % (#99), keeps the task it was started as (#105), and reports follow-up record
 % failures it never retries (#110).
 
-    methods(Static)
-        function code = source(relative_path)
-        % Source without full-line comments.
-            code = strjoin(TestScheduledTaskScripts.read_lines(relative_path), newline);
-            code = regexprep(code, '^\s*%[^\n]*', '', 'lineanchors');
-        end
-    end
-
     methods(Test)
 
         function testSessionInsertErrorsAreReported(testCase)
             % Printed errors never reached populate_tables' report.
-            code = TestSessionIngestion.source('schemas/+acquisition/Session.m');
+            code = TestScheduledTaskScripts.source('schemas/+acquisition/Session.m');
             testCase.verifyEmpty(strfind(code, 'disp(err.message)'));
             testCase.verifyNotEmpty(regexp(code, ['insertSessionRowFromFile_Towers\(key, data\.log\);\s*' ...
                 'catch err\s*throw\(addCause\(MException\(''acquisition:Session:InsertFailed'''], 'once'));
@@ -27,9 +19,10 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
         function testFollowUpFailuresDoNotBlockTheSession(testCase)
             % Water, manipulations, subtasks and video only warn, as before,
             % so a failure there doesn't roll back the session row.
-            code = TestSessionIngestion.source('schemas/+acquisition/Session.m');
+            code = TestScheduledTaskScripts.source('schemas/+acquisition/Session.m');
             testCase.verifyNotEmpty(regexp(code, ['insertSessionDetailsFromFile_Towers\(key, data\.log\);\s*' ...
-                'catch err\s*warning\(''acquisition:Session:DetailsFailed'''], 'once'));
+                'catch err\s*details = addCause\(MException\(''acquisition:Session:DetailsFailed'''], 'once'));
+            testCase.verifySubstring(code, 'warning(details.identifier, ''%s'', details.message);');
             % The rig's end-of-training insert still does both.
             testCase.verifyNotEmpty(regexp(code, ['function insertSessionFromFile_Towers\(self,key,log\)\s*' ...
                 'self\.insertSessionRowFromFile_Towers\(key, log\);\s*' ...
@@ -57,11 +50,11 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
             testCase.verifyEmpty(keys);
             testCase.verifyEmpty(errors);
 
-            code = TestSessionIngestion.source('schemas/+acquisition/Session.m');
+            code = TestScheduledTaskScripts.source('schemas/+acquisition/Session.m');
             details = regexp(code, 'self\.insertSessionDetailsFromFile_Towers\(key, data\.log\);.*?\n\s*end', ...
                 'match', 'once');
             testCase.verifySubstring(details, 'session_details_failures(key,');
-            code = TestSessionIngestion.source('scripts/populate_tables.m');
+            code = TestScheduledTaskScripts.source('scripts/populate_tables.m');
             testCase.verifyNotEmpty(regexp(code, ['populate_and_collect_errors\(populate_errors, ' ...
                 '''acquisition\.Session''\);\s*\[details_keys, details_errors\] = ' ...
                 'session_details_failures\(\);\s*populate_errors = add_populate_failure\(' ...
@@ -70,9 +63,9 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
 
         function testSessionReadsOnlyTheLog(testCase)
             % A file without a log variable isn't loaded in full every run.
-            code = TestSessionIngestion.source('schemas/+acquisition/Session.m');
+            code = TestScheduledTaskScripts.source('schemas/+acquisition/Session.m');
             testCase.verifySubstring(code, 'lab.utils.read_behavior_file(key, [], true);');
-            code = TestSessionIngestion.source('schemas/+lab/+utils/read_behavior_file.m');
+            code = TestScheduledTaskScripts.source('schemas/+lab/+utils/read_behavior_file.m');
             testCase.verifySubstring(code, 'if only_log || data_dir.task == "Towers"');
             testCase.verifySubstring(code, 'if nargin < 2 || (isnumeric(data_dir) && isempty(data_dir))');
         end
@@ -80,7 +73,7 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
         function testSessionKeepsItsTask(testCase)
             % Every session used to be stored as Towers; the task comes from
             % SessionStarted, which the Towers checks use too.
-            code = TestSessionIngestion.source('schemas/+acquisition/Session.m');
+            code = TestScheduledTaskScripts.source('schemas/+acquisition/Session.m');
             testCase.verifyNotEmpty(regexp(code, ...
                 'key\.task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
             % A level the task doesn't have is a clear error (reported until
@@ -92,7 +85,7 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
             % The level is checked once it is known.
             testCase.verifyLessThan(strfind(code, '[key.session_performance, ~, key.level'), ...
                 strfind(code, 'if ~exists(task.TaskLevelParameterSet'));
-            code = TestSessionIngestion.source('utils/miscelaneous/find_sessions_missing_records.m');
+            code = TestScheduledTaskScripts.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & ' ...
                 'proj\(started & struct\(''task'', ''Towers''\)\)'], 'once'));
         end
@@ -102,12 +95,7 @@ classdef TestSessionIngestion < matlab.unittest.TestCase
                      'schemas/+lab/+utils/read_behavior_file.m', ...
                      'utils/miscelaneous/session_details_failures.m', ...
                      'scripts/populate_tables.m'};
-            for i = 1:numel(files)
-                messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));
-                bad = regexp({messages.message}, 'Parse error|unterminated|Invalid', 'once');
-                testCase.verifyTrue(all(cellfun(@isempty, bad)), ...
-                    sprintf('%s does not parse: %s', files{i}, strjoin({messages.message}, '; ')));
-            end
+            TestScheduledTaskScripts.verify_files_parse(testCase, files);
         end
 
     end

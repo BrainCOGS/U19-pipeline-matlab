@@ -66,16 +66,14 @@ classdef Session < dj.Imported
                 try
                     self.insertSessionDetailsFromFile_Towers(key, data.log);
                 catch err
-                    warning('acquisition:Session:DetailsFailed', ...
-                        'Session %s %s #%d was inserted, but not all its records: %s', ...
-                        key.subject_fullname, key.session_date, key.session_number, err.message);
-                    session_details_failures(key, addCause(MException( ...
-                        'acquisition:Session:DetailsFailed', ...
+                    details = addCause(MException('acquisition:Session:DetailsFailed', ...
                         ['Session %s %s #%d was inserted without all its records ' ...
                          '(water, manipulations, subtasks, video), which are not ' ...
                          'tried again; add the missing ones by hand: %s'], ...
                         key.subject_fullname, key.session_date, key.session_number, ...
-                        err.message), err));
+                        err.message), err);
+                    warning(details.identifier, '%s', details.message);
+                    session_details_failures(key, details);
                 end
             end
             % A file that can't be read yet (status 0) is usually still being
@@ -129,17 +127,10 @@ classdef Session < dj.Imported
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
 
-            % (task, level, set_id) must be a task.TaskLevelParameterSet row;
-            % ingest_task_tables adds only Towers levels. A missing level is
-            % an error saying so, and the session is reported until the
-            % level is added, rather than stored as Towers, which the Towers
-            % tables would take as a Towers session.
-            % Checked against the database on 2026-12-08: every session
-            % started since 2021 is Towers, and the 1,385 AirPuffs and
-            % LinearTrack sessions (2019-2020) already have their own task
-            % and no TowersSession, SessionManipulation or OptogeneticSession
-            % rows. So this changes nothing for the rig's insert or for the
-            % tables restricted to task = "Towers" until another task is run.
+            % (task, level, set_id) must be a task.TaskLevelParameterSet row,
+            % and ingest_task_tables adds only Towers levels: a missing level
+            % is reported until someone adds it, instead of the session being
+            % stored as Towers.
             if ~exists(task.TaskLevelParameterSet & ...
                     struct('task', key.task, 'level', key.level, 'set_id', key.set_id))
                 error('acquisition:Session:TaskLevelMissing', ...
