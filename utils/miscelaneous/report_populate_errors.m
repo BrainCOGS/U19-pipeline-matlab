@@ -223,8 +223,7 @@ function state = read_state(state_file)
             if isstruct(state) && isscalar(state) && ~isfield(state, 'ids')
                 state.ids = {};
             end
-            if ~(isstruct(state) && isscalar(state) && isfield(state, 'steps') && ...
-                    isfield(state, 'ids') && iscellstr(state.ids) && ...
+            if ~(isstruct(state) && isscalar(state) && isfield(state, 'steps') && iscellstr(state.ids) && ...
                     isfield(state, 'sent_at') && isa(state.sent_at, 'datetime'))
                 state = [];
             end

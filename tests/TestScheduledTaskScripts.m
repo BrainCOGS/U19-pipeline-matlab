@@ -52,6 +52,23 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
                     sprintf('%s does not parse: %s', files{i}, strjoin({messages.message}, '; ')));
             end
         end
+
+        function fn = local_function(testCase, relative_path, name)
+        % A local function of a file, copied to a temporary folder so the
+        % test can call it.
+            code = strjoin(TestScheduledTaskScripts.read_lines(relative_path), newline);
+            body = regexp(code, ['function [^\n]*= ' name '\(.*?\nend\n'], 'match', 'once');
+            testCase.assertNotEmpty(body, sprintf('%s has no local function %s', relative_path, name));
+            folder = tempname;
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, 's'));
+            fid = fopen(fullfile(folder, [name '.m']), 'w');
+            fwrite(fid, body);
+            fclose(fid);
+            addpath(folder);
+            testCase.addTeardown(@() rmpath(folder));
+            fn = @(varargin) feval(name, varargin{:});
+        end
     end
 
     methods(Test)
