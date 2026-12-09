@@ -9,10 +9,22 @@ virmen_dir = fullfile(fileparts(u19_pipeline_dir), 'ViRMEn');
 addpath (genpath(fullfile(virmen_dir)));
 rmpath  (genpath(fullfile(virmen_dir, '.git')));
 
-%Try to pull latest changes on repo
+%Try to pull latest changes on repo. --autostash keeps local edits across the
+%pull. If a stashed edit clashes with upstream, git leaves conflict markers and
+%still succeeds, so the conflicted files are put back to the pulled version
+%(the edits stay in git stash) instead of running with conflict markers.
 cd(u19_pipeline_dir);
 try
     [status,info] = system('git pull --autostash');
+    if status ~= 0
+        warning('git pull --autostash failed (status %d), using the checked-out code:\n%s', status, info)
+    end
+    [~, conflicted] = system('git diff --name-only --diff-filter=U');
+    if ~isempty(strtrim(conflicted))
+        system('git diff -z --name-only --diff-filter=U | xargs -0 git checkout HEAD --');
+        system('git reset -q');
+        warning('Local edits conflicted with the pull in:\n%s\nThey were reset to the pulled version; the edits are kept in git stash.', conflicted)
+    end
 catch err
     displayException(err);
     warning('Pulling latest changes was not possible')
