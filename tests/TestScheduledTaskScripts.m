@@ -211,25 +211,37 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
                 'The wrapper has no fallback cron_failure_pause for older handlers.');
             testCase.verifyNotEmpty(TestScheduledTaskScripts.find_line(lines, '^\s*cron_failure_resume\(\)'), ...
                 'The wrapper has no fallback cron_failure_resume for older handlers.');
+            guard = TestScheduledTaskScripts.find_line(lines, '^if ! declare -F cron_failure_pause\s');
+            testCase.assertNotEmpty(guard, ...
+                'The fallback cron_failure_pause is not guarded by declare -F, so it replaces the handler''s.');
+            testCase.verifyLessThan(guard, fallback);
             testCase.verifyLessThan(fallback, first_call);
         end
 
-        function testPullsDontAutostash(testCase)
-        % git pull --autostash applies the stashed local edits after the pull;
-        % when they clash with upstream it leaves conflict markers in the tree
-        % and still exits 0, and MATLAB then runs on the broken files. The
-        % nightly pulls are fast-forward only and a failed pull is reported.
-            files = {fullfile('scripts', 'call_u19_night_cronjob.sh'), ...
-                     fullfile('scripts', 'startup_virtual_machine.m')};
-            for i = 1:numel(files)
-                lines = TestScheduledTaskScripts.read_lines(files{i});
-                code = regexprep(lines, '^\s*(#|%).*$', '');
-                testCase.verifyEmpty(TestScheduledTaskScripts.find_line(code, 'autostash'), ...
-                    sprintf('%s pulls with --autostash.', files{i}));
-                testCase.verifyNotEmpty(TestScheduledTaskScripts.find_line(code, 'git pull --ff-only'), ...
-                    sprintf('%s no longer pulls with --ff-only.', files{i}));
+        function testPullsCleanUpAutostashConflicts(testCase)
+        % The nightly pulls use --autostash so harmless local edits on the
+        % prod checkouts survive a pull. When a stashed edit clashes with
+        % upstream, git leaves conflict markers in the file and still exits 0,
+        % and MATLAB then ran on the broken files. After the pull, conflicted
+        % files are put back to the pulled version (the edit stays in the
+        % stash) and the problem is reported.
+            checks = { ...
+                fullfile('scripts', 'call_u19_night_cronjob.sh'), ...
+                    '^\s*if ! cd "\$dir" \|\| ! git pull --autostash; then'; ...
+                fullfile('scripts', 'startup_virtual_machine.m'), ...
+                    '^\s*\[status,info\] = system\(''git pull --autostash''\);'};
+            for i = 1:size(checks, 1)
+                lines = TestScheduledTaskScripts.read_lines(checks{i, 1});
+                pull = TestScheduledTaskScripts.find_line(lines, checks{i, 2});
+                testCase.assertNotEmpty(pull, sprintf('%s no longer pulls with --autostash.', checks{i, 1}));
+                after = lines(pull+1:end);
+                find_conflicts = TestScheduledTaskScripts.find_line(after, 'git diff .*--diff-filter=U');
+                restore = TestScheduledTaskScripts.find_line(after, 'git checkout HEAD --');
+                testCase.verifyNotEmpty(find_conflicts, sprintf( ...
+                    '%s doesn''t look for files left conflicted by the autostash.', checks{i, 1}));
+                testCase.verifyNotEmpty(restore, sprintf( ...
+                    '%s doesn''t restore files left conflicted by the autostash.', checks{i, 1}));
             end
         end
-
     end
 end
