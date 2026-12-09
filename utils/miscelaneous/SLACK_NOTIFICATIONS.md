@@ -92,9 +92,14 @@ Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
 `dev_notifications` and mentions the devs group. Each step is collected with
 `populate_and_collect_errors` (tables) or `add_populate_failure` (other steps).
 The message gives each failing step's count, its most common errors, and an
-example key for each error. The same failing steps are sent again only after
-24 hours. A step that starts failing is sent on the next run. One message says
-when all failures have cleared. The last report is remembered in
+example key for each error. The same failures are sent again only after 24
+hours. A failure is new when its step, key (if the step has keys) and kind of
+error (the root cause's identifier, or its message with the numbers taken out)
+weren't in the last message, so a step that keeps failing for old keys, or a
+key that starts failing for another reason, doesn't hide a new failure: it is
+sent on the next run. Fewer failures send nothing. One
+message says when all failures have cleared. A message Slack didn't accept
+isn't remembered, so it is sent again on the next run. The last report is remembered in
 `<tempdir>/u19_populate_errors_last_report.mat`.
 
 ```matlab
@@ -285,7 +290,12 @@ fetch(lab.SlackGroups, '*')
 ### Message Not Appearing
 - Check webhook URL is valid
 - Verify Slack workspace integration is enabled
-- Check message size (Slack has limits ~40KB)
+- Check message size: Slack rejects a block over 3000 characters, so
+  `send_slack_notification_rich` cuts longer text
+- `send_slack_notification_rich` returns false (with a warning) when the message
+  wasn't sent; it never throws. `report_populate_errors` and
+  `notify_scheduled_task_failure` use that result (through `slack_delivered`),
+  so an alert Slack didn't accept isn't taken as sent
 
 ### Users/Groups Not Mentioned
 - Verify Slack member/group IDs are correct
