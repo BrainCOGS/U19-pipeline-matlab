@@ -24,7 +24,12 @@ try
     % sessions, so a failed connection ends the task.
     connect_scheduled_task_db
 
-    [final_status, msg, missing_files] = copy_remote_behavior_files(rig);
+    [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior_files(rig);
+    if ~isempty(aborted_runs)
+        log_scheduled_task_event(task_name, 'INFO', sprintf( ...
+            'rig=%s: flagged invalid_session, aborted before a file was saved (no file on the rig or on cup): %s', ...
+            rig, collate_messages(aborted_runs, 'session(s)')));
+    end
     if ~isempty(missing_files)
         % Not an error for the task: the file may be saved somewhere else.
         % populate_tables alerts after 3 days about every session still
