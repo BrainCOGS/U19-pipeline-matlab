@@ -10,9 +10,10 @@ function sent = report_populate_errors(results, varargin)
 %
 %   populate_tables runs every hour and retries failed keys each run, so the
 %   same failures are reported at most once every 'repeat_hours'. A failure is
-%   new when its key (or, for a step without keys, its error identifier) wasn't in the
-%   last message: it is reported on the next run, even when its step was
-%   already failing for other keys. Fewer failures send nothing, and one
+%   new when its step, key (if any) and kind of error (the root cause's
+%   identifier, or its message without numbers) weren't in the last message:
+%   it is reported on the next run, even when its step was already failing
+%   for other keys, or the key was failing for another reason. Fewer failures send nothing, and one
 %   message says when all failures have cleared.
 %
 %   Name-value options:
@@ -109,19 +110,31 @@ end
 
 
 function ids = failure_ids(results)
-% One id per failure: its step and key. A step without keys is identified by
-% its error's identifier, not its message, which can change from run to run
-% (a date, a count) and would make the same failure look new every hour.
+% One id per failure: its step, its key (if the step has keys) and what kind
+% of error it is, so a key that starts failing for another reason is new.
     ids = {};
     for r = 1:numel(results)
         for k = 1:numel(results(r).errors)
+            what = error_kind(results(r).errors(k));
             if numel(results(r).keys) >= k
-                what = key_text(results(r).keys(k));
-            else
-                what = results(r).errors(k).identifier;
+                what = sprintf('%s|%s', key_text(results(r).keys(k)), what);
             end
             ids{end+1} = sprintf('%s|%s', results(r).step, what); %#ok<AGROW>
         end
+    end
+end
+
+
+function kind = error_kind(err)
+% The root cause's identifier, or without one its message with the numbers
+% taken out: a message can name a date or a count that changes from run to
+% run, and that would make the same failure look new every hour.
+    while ~isempty(err.cause)
+        err = err.cause{1};
+    end
+    kind = err.identifier;
+    if isempty(kind)
+        kind = regexprep(err.message, '\d+', '#');
     end
 end
 

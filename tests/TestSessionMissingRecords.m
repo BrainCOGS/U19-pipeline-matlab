@@ -40,6 +40,11 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             value = args{idx + 1};
         end
 
+        function missing = must_not_check() %#ok<STOUT>
+        % Stand-in for find_sessions_missing_records that must not be run.
+            error('test:called', 'must not be checked again today');
+        end
+
         function code = source(relative_path)
         % Source without full-line comments.
             code = strjoin(TestScheduledTaskScripts.read_lines(relative_path), newline);
@@ -98,9 +103,10 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % rig or on cup while cup is reachable.
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
-            testCase.verifyNotEmpty(regexp(code, ['maybe_aborted = ~isempty\(behavior_root\) && ' ...
-                '~session_info\(i\)\.is_finished && \.\.\.\s*session_date <= latest_aborted && ' ...
-                '~ismember\(session_id\(session_info\(i\)\), ingested_ids\);'], 'once'));
+            testCase.verifyNotEmpty(regexp(code, ['unfinished = ~isempty\(behavior_root\) && ' ...
+                '~session_info\(i\)\.is_finished && \.\.\.\s*' ...
+                '~ismember\(session_id\(session_info\(i\)\), ingested_ids\);\s*' ...
+                'maybe_aborted = unfinished && session_date <= latest_aborted;'], 'once'));
             testCase.verifySubstring(code, 'latest_aborted = datetime(''today'') - days(2);');
             testCase.verifySubstring(code, 'ingested = fetch(to_copy & proj(acquisition.Session));');
             testCase.verifyNotEmpty(regexp(code, ['if isfile\(session_info\(i\)\.local_path_behavior_file\)' ...
@@ -108,8 +114,9 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % The behavior folder on cup (where every behavior file goes, not
             % the rig's folder) is reachable and holds the session's path, so
             % an outage or another share isn't "no file".
-            testCase.verifySubstring(code, ['can_flag = maybe_aborted && isempty(reason) && ' ...
+            testCase.verifySubstring(code, ['flaggable = unfinished && isempty(reason) && ' ...
                 'is_under(new_remote_file, behavior_root);']);
+            testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
             testCase.verifyNotEmpty(regexp(code, ['if ~\(recent \|\| can_flag\)\s*continue\s*end\s*' ...
                 'if ~isempty\(new_remote_file\) && isfile\(new_remote_file\)\s*continue\s*end\s*if can_flag'], ...
                 'once'), 'cup is looked up for a session that can be neither listed nor flagged');
@@ -527,7 +534,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyEmpty(strfind(code, 'acqsession_file'));
             code = TestSessionMissingRecords.source('schemas/+lab/+utils/read_behavior_file.m');
             testCase.verifyNotEmpty(regexp(code, ...
-                'filepath = data_dir\.new_remote_path_behavior_file;\s*try', 'once'), ...
+                'filepath = data_dir\.new_remote_path_behavior_file;\s*end\s*try', 'once'), ...
                 'filepath must be set before the try that prints it');
             % Tables that fetch data_dir as a struct print its path, as
             % concatenating the struct throws.
@@ -572,6 +579,129 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyFalse(is_under('', '\\cup\braininit'));
         end
 
+        function testCheckRunsOnceADayEvenWhenNothingIsSent(testCase)
+            % Nothing missing, or the same sessions held back: the check
+            % still isn't run again that day.
+            none = TestSessionMissingRecords.example_missing();
+            none = none([]);
+            calls = containers.Map();
+            not_again = @() TestSessionMissingRecords.must_not_check();
+            testCase.verifyFalse(testCase.report(@() none, hours(0), testCase.recorder(calls)));
+            testCase.verifyFalse(testCase.report(not_again, hours(5), testCase.recorder(calls)));
+            testCase.verifyError(@() testCase.report(not_again, hours(24), ...
+                testCase.recorder(calls)), 'test:called');
+            testCase.verifyEqual(double(calls.Count), 0);
+
+            delete(testCase.StateFile);
+            report = @(fn, at) report_sessions_missing_records(fn, ...
+                'state_file', testCase.StateFile, 'slack_fn', testCase.recorder(calls), ...
+                'now', testCase.T0 + at, 'repeat_days', 2);
+            find_fn = @() TestSessionMissingRecords.example_missing();
+            testCase.verifyTrue(report(find_fn, hours(0)));
+            testCase.verifyFalse(report(find_fn, hours(24)));  % held back
+            testCase.verifyFalse(report(not_again, hours(30)));
+            testCase.verifyEqual(double(calls.Count), 1);
+        end
+
+        function testStateWithoutCheckTimeIsChecked(testCase)
+            % The state file left by the version before this one: checked
+            % when the message was sent.
+            state = struct('ids', {{}}, 'sent_at', testCase.T0); %#ok<NASGU>
+            save(testCase.StateFile, 'state');
+            calls = containers.Map();
+            testCase.verifyWarningFree(@() testCase.report( ...
+                @() TestSessionMissingRecords.must_not_check(), hours(2), ...
+                testCase.recorder(calls)));
+        end
+
+        function testFollowUpFailuresAreReported(testCase)
+            % Never retried once the session row is in, so they go to the
+            % populate errors.
+            session_details_failures();
+            key = struct('subject_fullname', 'jk8386_jk139', 'session_date', '2026-12-06', ...
+                'session_number', 0);
+            session_details_failures(key, MException('test:video', 'video'));
+            key.session_number = 1;
+            session_details_failures(key, MException('test:water', 'water'));
+            [keys, errors] = session_details_failures();
+            testCase.verifyEqual([keys.session_number], [0 1]);
+            testCase.verifyEqual({errors.identifier}, {'test:video', 'test:water'});
+            [keys, errors] = session_details_failures();
+            testCase.verifyEmpty(keys);
+            testCase.verifyEmpty(errors);
+
+            code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
+            details = regexp(code, 'self\.insertSessionDetailsFromFile_Towers\(key, data\.log\);.*?\n\s*end', ...
+                'match', 'once');
+            testCase.verifySubstring(details, 'session_details_failures(key,');
+            code = TestSessionMissingRecords.source('scripts/populate_tables.m');
+            testCase.verifyNotEmpty(regexp(code, ['populate_and_collect_errors\(populate_errors, ' ...
+                '''acquisition\.Session''\);\s*\[details_keys, details_errors\] = ' ...
+                'session_details_failures\(\);\s*populate_errors = add_populate_failure\(' ...
+                'populate_errors, \.\.\.\s*[^\n]*details_keys, details_errors\);'], 'once'));
+        end
+
+        function testReadBehaviorFileWithoutAPathReturnsZero(testCase)
+            % A data_dir without new_remote_path_behavior_file: status 0, as
+            % for any file that can't be read, not an error.
+            key = struct('subject_fullname', 'x', 'session_date', '2026-12-01', 'session_number', 0);
+            status = NaN;
+            evalc('status = lab.utils.read_behavior_file(key, struct(''task'', ''Towers''));');
+            testCase.verifyEqual(status, 0);
+        end
+
+        function testLongSlackTextIsCutAtALineEnd(testCase)
+            % Cut text doesn't leave a link or entity half open, and fields
+            % keep within Slack's 2000 characters.
+            code = strjoin(TestScheduledTaskScripts.read_lines( ...
+                'utils/miscelaneous/send_slack_notification_rich.m'), newline);
+            body = regexp(code, 'function text = fit_block_text\(.*?\nend\n', 'match', 'once');
+            testCase.assertNotEmpty(body);
+            folder = tempname;
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, 's'));
+            fid = fopen(fullfile(folder, 'fit_block_text.m'), 'w');
+            fwrite(fid, body);
+            fclose(fid);
+            addpath(folder);
+            testCase.addTeardown(@() rmpath(folder));
+            fit = @(varargin) feval('fit_block_text', varargin{:});
+
+            short = 'short <https://x|link> &amp; text';
+            testCase.verifyEqual(fit(short), short);
+            lines = [repmat('a', 1, 2000) newline '<https://x|' repmat('b', 1, 2000) '>'];
+            cut = fit(lines);
+            testCase.verifyLessThanOrEqual(numel(cut), 3000);
+            testCase.verifyTrue(startsWith(cut, [repmat('a', 1, 2000) newline '_...']));
+            one_line = [repmat('a', 1, 2970) '<https://example.org|link>' repmat('c', 1, 100)];
+            testCase.verifyEmpty(strfind(fit(one_line), '<'));
+            one_line = [repmat('a', 1, 2978) '&amp;' repmat('c', 1, 100)];
+            testCase.verifyEmpty(strfind(fit(one_line), '&'));
+            testCase.verifyLessThanOrEqual(numel(fit(repmat('a', 1, 5000), 2000)), 2000);
+            testCase.verifySubstring(code, ...
+                'field_item.text = fit_block_text([''*'' field.title ''*'' newline field.value], 2000);');
+        end
+
+        function testVideoCopyErrorKeepsItsStackTrace(testCase)
+            code = TestSessionMissingRecords.source('scripts/copy_video_files/copy_video_files_script.m');
+            testCase.verifySubstring(code, 'copy_errors{end+1} = copy_err;');
+            testCase.verifySubstring(code, 'type_error_info.stack = copy_errors{1}.stack;');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'notify_scheduled_task_failure\(task_name, rig, sprintf\([^;]*error_options\{:\}\);', 'once'));
+        end
+
+        function testRunsThatWillBeFlaggedAreNotMissingFiles(testCase)
+            % An unfinished run from today or yesterday with no file is most
+            % likely aborted: it is flagged two nights later, not logged as a
+            % missing file meanwhile.
+            code = TestSessionMissingRecords.source('scripts/copy_behavior_files/copy_remote_behavior_files.m');
+            testCase.verifySubstring(code, ...
+                'flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root);');
+            testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'elseif flaggable\s*continue\s*elseif recent\s*missing_files\{end\+1\}', 'once'));
+        end
+
         function testFigCopyDoesNotHideAFailedBehaviorCopy(testCase)
             code = TestSessionMissingRecords.source( ...
                 'scripts/copy_behavior_files/copy_single_behavior_file_cup.m');
@@ -589,7 +719,9 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifySubstring(code, 'addParameter(p, ''file_check_seconds'', 120, @isnumeric);');
             testCase.verifySubstring(code, ...
-                'if opt.check_files && file_check_spent < opt.file_check_seconds');
+                'if file_check_spent >= opt.file_check_seconds');
+            % Newest first, so the ones left unknown are the oldest.
+            testCase.verifySubstring(code, 'for i = fliplr(newest_first(:)'')');
             code = TestSessionMissingRecords.source('scripts/populate_tables.m');
             % Still the last line, so populate errors include this step's.
             testCase.verifyNotEmpty(regexp(code, ...
@@ -618,6 +750,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'schemas/+behavior_subtask/TwolickspoutsBlock.m', ...
                      'schemas/+behavior_subtask/TwolickspoutsSession.m', ...
                      'utils/miscelaneous/report_populate_errors.m', ...
+                     'utils/miscelaneous/session_details_failures.m', ...
                      'utils/miscelaneous/notify_scheduled_task_failure.m', ...
                      'utils/miscelaneous/report_schedule_population.m', ...
                      'scripts/populate_schedule_for_tomorrow.m'};

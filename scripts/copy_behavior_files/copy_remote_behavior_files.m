@@ -5,7 +5,9 @@ function [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior
 % msg            every failed copy, collated into one message
 % missing_files  sessions from the last 60 days with no file on the rig nor
 %                on cup, or whose cup path can't be resolved
-%                ('subject date #n: local path'). They are not marked
+%                ('subject date #n: local path'), except unfinished ones from
+%                today and yesterday that will be flagged as aborted runs
+%                (below) if still missing. They are not marked
 %                invalid: the file may be saved elsewhere, and
 %                find_sessions_missing_records alerts about them after 3 days
 %                so someone can decide. Older ones are only in that alert, so
@@ -82,8 +84,9 @@ for i=1:length(session_info)
     end
 
     recent = session_date >= oldest_checked;
-    maybe_aborted = ~isempty(behavior_root) && ~session_info(i).is_finished && ...
-        session_date <= latest_aborted && ~ismember(session_id(session_info(i)), ingested_ids);
+    unfinished = ~isempty(behavior_root) && ~session_info(i).is_finished && ...
+        ~ismember(session_id(session_info(i)), ingested_ids);
+    maybe_aborted = unfinished && session_date <= latest_aborted;
     if ~(recent || maybe_aborted)
         continue
     end
@@ -99,7 +102,8 @@ for i=1:length(session_info)
     end
     % Only a file that belongs under the reachable behavior folder can be
     % known to be missing.
-    can_flag = maybe_aborted && isempty(reason) && is_under(new_remote_file, behavior_root);
+    flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root);
+    can_flag = flaggable && session_date <= latest_aborted;
     if ~(recent || can_flag)
         continue
     end
@@ -117,6 +121,10 @@ for i=1:length(session_info)
             missing_files{end+1} = sprintf('%s: %s (aborted run, not flagged: %s)', session_text, ...
                 session_info(i).local_path_behavior_file, err.message); %#ok<AGROW>
         end
+    elseif flaggable
+        % Most likely a run aborted today or yesterday: flagged on a later
+        % night if its file is still missing, and not reported meanwhile.
+        continue
     elseif recent
         missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
             session_info(i).local_path_behavior_file, reason); %#ok<AGROW>

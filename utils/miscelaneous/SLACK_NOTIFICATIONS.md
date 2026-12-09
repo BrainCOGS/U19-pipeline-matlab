@@ -93,12 +93,17 @@ Sends the failures of `scripts/populate_tables.m` (the hourly u19prod job) to
 `populate_and_collect_errors` (tables) or `add_populate_failure` (other steps).
 The message gives each failing step's count, its most common errors, and an
 example key for each error. The same failures are sent again only after 24
-hours. A failure is new when its key (or, for a step without keys, its error
-identifier) wasn't in the last message, so a step that keeps failing for old keys doesn't
-hide a new one: it is sent on the next run. Fewer failures send nothing. One
+hours. A failure is new when its step, key (if the step has keys) and kind of
+error (the root cause's identifier, or its message with the numbers taken out)
+weren't in the last message, so a step that keeps failing for old keys, or a
+key that starts failing for another reason, doesn't hide a new failure: it is
+sent on the next run. Fewer failures send nothing. One
 message says when all failures have cleared. A message Slack didn't accept
 isn't remembered, so it is sent again on the next run. The last report is remembered in
-`<tempdir>/u19_populate_errors_last_report.mat`.
+`<tempdir>/u19_populate_errors_last_report.mat`. A session whose follow-up
+records (water, manipulations, subtasks, video) failed to insert is listed once
+under "acquisition.Session follow-up records (not retried)": its row is in, so
+nothing tries those records again, and someone adds the missing ones.
 
 ```matlab
 populate_errors = add_populate_failure();
@@ -121,13 +126,16 @@ The message is sent again when a new session appears, or on the next calendar
 day while sessions are still missing (days, not 24 hours, because the nightly
 run ends at a different time each night). Sessions being ingested send nothing;
 one message says when the list is empty. The check looks at cup for each
-session, so once a message went out it isn't run again that day: a session
-that goes missing later is in the next day's alert; at most 120 s
-are spent on cup, and the rest show as path unknown. Runs aborted before a file
+session, so it runs once a day (the list goes by session date, so it only grows
+from one day to the next), and again on the next run only if Slack didn't
+accept its message. At most 120 s are spent on cup, newest sessions first, and
+the rest show as path unknown. Runs aborted before a file
 was saved are flagged `invalid_session` by the rig's copy job, the only place
 that sees both the rig and cup: only when the session is unfinished, was never
 ingested, ran before yesterday, and has no file on the rig or on cup while the
-behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path. Any left (the copy job isn't running) are
+behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path.
+Until then (today and yesterday) the copy job doesn't log them as missing
+files. Any left (the copy job isn't running) are
 listed under "behavior file not on cup". There is no age limit:
 the pipeline retries these sessions for ever, finished or not (the rig sets
 `is_finished` only after its own insert succeeds, so a saved session can be
@@ -141,7 +149,8 @@ The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
 runs `populate_tables` has its own, and a lost file means one extra message.
 
 ```matlab
-report_sessions_missing_records(find_sessions_missing_records());
+% populate_tables passes the function, so it isn't run again on a day it ran
+report_sessions_missing_records(@find_sessions_missing_records);
 ```
 
 ### `collate_messages.m`

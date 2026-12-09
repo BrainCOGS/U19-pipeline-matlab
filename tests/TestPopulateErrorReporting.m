@@ -196,6 +196,37 @@ classdef TestPopulateErrorReporting < matlab.unittest.TestCase
             testCase.verifyEqual(double(calls.Count), 1);
         end
 
+        function testKeyFailingForAnotherReasonIsNew(testCase)
+            % A key already reported for a missing task level that now fails
+            % on another foreign key is a new failure.
+            calls = containers.Map();
+            key = struct('subject_fullname', 'jk8386_jk139', 'session_date', '2026-12-06', ...
+                'session_number', 0);
+            wrapped = @(id, msg) addCause(MException('acquisition:Session:InsertFailed', ...
+                'Could not insert session: %s', msg), MException(id, msg));
+            first = add_populate_failure(add_populate_failure(), 'acquisition.Session', key, ...
+                wrapped('acquisition:Session:TaskLevelMissing', 'no Towers level 8'));
+            later = add_populate_failure(add_populate_failure(), 'acquisition.Session', key, ...
+                wrapped('MySQL:Error', 'a foreign key constraint fails (location)'));
+            testCase.verifyTrue(testCase.report(first, hours(0), testCase.recorder(calls)));
+            testCase.verifyFalse(testCase.report(first, hours(1), testCase.recorder(calls)));
+            testCase.verifyTrue(testCase.report(later, hours(2), testCase.recorder(calls)));
+        end
+
+        function testKeylessErrorsWithoutIdentifierAreToldApart(testCase)
+            % error('...') without an identifier: told apart by the message,
+            % with the numbers (dates, counts) taken out.
+            calls = containers.Map();
+            step = @(msg) add_populate_failure(add_populate_failure(), ...
+                'populate_schedule_for_tomorrow', struct([]), MException('', msg));
+            testCase.verifyTrue(testCase.report(step('2 entries failed on 2026-12-08'), ...
+                hours(0), testCase.recorder(calls)));
+            testCase.verifyFalse(testCase.report(step('3 entries failed on 2026-12-09'), ...
+                hours(1), testCase.recorder(calls)));
+            testCase.verifyTrue(testCase.report(step('Could not connect to the database'), ...
+                hours(2), testCase.recorder(calls)));
+        end
+
         function testStateWithoutIdsStillAnnouncesTheClear(testCase)
             % The state file left by the version before this one still says
             % which steps were failing, so their clearing is announced.

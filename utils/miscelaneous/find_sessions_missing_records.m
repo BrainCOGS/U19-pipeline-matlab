@@ -32,9 +32,10 @@ function missing = find_sessions_missing_records(varargin)
 %     'today'                  for tests (default: today)
 %     'include_test_subjects'  include testuser* subjects (false)
 %     'check_files'            check whether the behavior file is on cup (true)
-%     'file_check_seconds'     time spent checking cup at most (120); the
-%                              rest are reported as unknown, so a slow or
-%                              unreachable cup can't hold up populate_tables
+%     'file_check_seconds'     time spent checking cup at most (120), newest
+%                              sessions first; the rest are reported as
+%                              unknown, so a slow or unreachable cup can't
+%                              hold up populate_tables
 %
 %   Returns a struct array with subject_fullname, session_date,
 %   session_number, session_location, missing_table, file_on_cup (true,
@@ -86,7 +87,7 @@ function missing = find_sessions_missing_records(varargin)
     missing = struct('subject_fullname', {}, 'session_date', {}, 'session_number', {}, ...
         'session_location', {}, 'missing_table', {}, 'file_on_cup', {}, 'is_finished', {});
     seen = {};
-    file_check_spent = 0;
+    remote_paths = {};
     for c = 1:size(checks, 1)
         % Restricted by the relation, not by a list of keys, which DataJoint
         % warns about when it is long.
@@ -105,13 +106,24 @@ function missing = find_sessions_missing_records(varargin)
             row.session_location = info(i).session_location;
             row.missing_table = checks{c, 1};
             row.file_on_cup = NaN;
-            if opt.check_files && file_check_spent < opt.file_check_seconds
-                started_check = tic;
-                row.file_on_cup = file_on_cup(info(i).new_remote_path_behavior_file);
-                file_check_spent = file_check_spent + toc(started_check);
-            end
             row.is_finished = info(i).is_finished;
             missing(end+1) = row; %#ok<AGROW>
+            remote_paths{end+1} = info(i).new_remote_path_behavior_file; %#ok<AGROW>
+        end
+    end
+
+    % Newest sessions first, so when the time runs out the ones left unknown
+    % are the oldest, which earlier alerts already listed.
+    if opt.check_files
+        [~, newest_first] = sort({missing.session_date});
+        file_check_spent = 0;
+        for i = fliplr(newest_first(:)')
+            if file_check_spent >= opt.file_check_seconds
+                break
+            end
+            started_check = tic;
+            missing(i).file_on_cup = file_on_cup(remote_paths{i});
+            file_check_spent = file_check_spent + toc(started_check);
         end
     end
 end

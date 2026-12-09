@@ -15,8 +15,9 @@ function ok = send_slack_notification_rich(webhook_name, varargin)
 % Returns true when Slack accepted the message, false when it was not sent
 % (webhook missing, database or HTTP error). Never throws.
 %
-% Text longer than Slack allows in one block (3000 characters) is cut, so a
-% long message is still delivered instead of being rejected.
+% Text longer than Slack allows in one block (3000 characters, 2000 for a
+% field) is cut at a line end, so a long message is still delivered instead
+% of being rejected.
 %
 % Example:
 %   send_slack_notification_rich('rig_scheduling', ...
@@ -147,7 +148,7 @@ function ok = send_message(webhook_name, varargin)
         for i = 1:length(p.Results.fields)
             field = p.Results.fields{i};
             field_item.type = 'mrkdwn';
-            field_item.text = ['*' field.title '*' newline field.value];
+            field_item.text = fit_block_text(['*' field.title '*' newline field.value], 2000);
             field_list{end+1} = field_item;
         end
 
@@ -213,11 +214,31 @@ function ok = send_message(webhook_name, varargin)
 end
 
 
-function text = fit_block_text(text)
-    % Slack rejects a section whose text is over 3000 characters, and then
-    % the whole message is lost.
-    MAX_CHARS = 3000;
-    if numel(text) > MAX_CHARS
-        text = [text(1:MAX_CHARS - 20) newline '_... (truncated)_'];
+function text = fit_block_text(text, max_chars)
+    % Slack rejects a section whose text is over 3000 characters (a field
+    % over 2000), and then the whole message is lost. The text is cut at the
+    % end of a line, so a link (<url|text>) or an entity (&amp;) isn't split;
+    % a long single line is cut before a link or entity it would split.
+    if nargin < 2
+        max_chars = 3000;
     end
+    if numel(text) <= max_chars
+        return
+    end
+    marker = [newline '_... (truncated)_'];
+    keep = text(1:max_chars - numel(marker));
+    line_end = find(keep == newline, 1, 'last');
+    if ~isempty(line_end) && line_end > numel(keep) / 2
+        keep = keep(1:line_end - 1);
+    else
+        open_link = find(keep == '<', 1, 'last');
+        if ~isempty(open_link) && ~any(keep(open_link:end) == '>')
+            keep = keep(1:open_link - 1);
+        end
+        open_entity = find(keep == '&', 1, 'last');
+        if ~isempty(open_entity) && ~any(keep(open_entity:end) == ';')
+            keep = keep(1:open_entity - 1);
+        end
+    end
+    text = [keep marker];
 end

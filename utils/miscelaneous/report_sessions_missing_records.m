@@ -6,10 +6,10 @@ function sent = report_sessions_missing_records(missing, varargin)
 %   sent = report_sessions_missing_records(@find_sessions_missing_records, ...)
 %
 %   missing is find_sessions_missing_records' result, or a function that
-%   returns it: then it isn't called at all when an alert (or the "caught up"
-%   message) was already sent today, since populate_tables runs every hour.
-%   So in production there is at most one alert a day: a session that goes
-%   missing after it is in the next day's.
+%   returns it: then it is called at most once a day, since populate_tables
+%   runs every hour and the list goes by session date, so it only grows from
+%   one day to the next. A run whose message Slack didn't accept checks again
+%   on the next run.
 %
 %   One message, one section per rig (most sessions first): how many sessions,
 %   their dates, how many have no behavior file on cup (the rig's copy job)
@@ -57,13 +57,13 @@ function sent = report_sessions_missing_records(missing, varargin)
 
     sent = false;
     last = read_state(opt.state_file);
-    % populate_tables runs every hour and the list only changes from one day to
-    % the next, so once an alert went out today the check (one look at cup per
-    % session) isn't run again until tomorrow.
+    % populate_tables runs every hour and the list only grows from one day to
+    % the next, so once the check (one look at cup per session) ran today it
+    % isn't run again until tomorrow.
     if isa(missing, 'function_handle')
         if ~isempty(last) && dateshift(opt.now, 'start', 'day') == ...
-                dateshift(last.sent_at, 'start', 'day')
-            fprintf('Sessions missing records were already reported today; not checked again.\n');
+                dateshift(last.checked_at, 'start', 'day')
+            fprintf('Sessions missing records were already checked today; not checked again.\n');
             return
         end
         missing = missing();
@@ -77,8 +77,10 @@ function sent = report_sessions_missing_records(missing, varargin)
                 'text', sprintf(['No session is missing records any more (%d were in ' ...
                     'the last alert): they were ingested or flagged by hand.'], numel(last.ids)));
             if sent
-                write_state(opt.state_file, {}, opt.now);
+                write_state(opt.state_file, {}, opt.now, opt.now);
             end
+        else
+            write_state(opt.state_file, {}, last_sent_at(last), opt.now);
         end
         return
     end
@@ -98,13 +100,14 @@ function sent = report_sessions_missing_records(missing, varargin)
         dateshift(datetime(last_sent_at(last)), 'start', 'day'));
     if ~isempty(last) && all(ismember(ids, last.ids)) && days_since < opt.repeat_days
         fprintf('No session beyond the alert sent at %s; not sent again.\n', char(last.sent_at));
+        write_state(opt.state_file, last.ids, last.sent_at, opt.now);
         return
     end
 
     sent = send(opt, 'title', 'Sessions missing records', 'emoji', ':warning:', ...
         'text', text, 'sections', sections, 'mention_users', opt.mention_users);
     if sent
-        write_state(opt.state_file, ids, opt.now);
+        write_state(opt.state_file, ids, opt.now, opt.now);
     end
 end
 
@@ -201,6 +204,14 @@ function state = read_state(state_file)
                 error('report_sessions_missing_records:BadState', ...
                     'it does not hold the ids and time of the last alert');
             end
+            % A state from before the check time was kept: checked when sent.
+            if ~isfield(state, 'checked_at')
+                state.checked_at = state.sent_at;
+            end
+            if ~(isa(state.checked_at, 'datetime') && isscalar(state.checked_at))
+                error('report_sessions_missing_records:BadState', ...
+                    'it does not hold the time of the last check');
+            end
         end
     catch err
         state = [];
@@ -210,9 +221,11 @@ function state = read_state(state_file)
 end
 
 
-function write_state(state_file, ids, sent_at)
+function write_state(state_file, ids, sent_at, checked_at)
+% sent_at is NaT until a message was sent.
     state.ids = ids;
     state.sent_at = sent_at;
+    state.checked_at = checked_at;
     try
         save(state_file, 'state');
     catch err
