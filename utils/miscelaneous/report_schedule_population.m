@@ -1,39 +1,34 @@
-function report_schedule_population(report, varargin)
+function report_schedule_population(notes, failure_summary, failures, varargin)
 % REPORT_SCHEDULE_POPULATION Sends what populate_schedule_for_tomorrow did as
 % at most one message per channel, instead of one message per event.
 %
-%   report_schedule_population(report, ...)
+%   report_schedule_population(notes, failure_summary, failures, ...)
 %
-%   report fields:
-%     notes            cell of lines for rig_scheduling, e.g. that today was
-%                      empty and was filled from an earlier day
-%     failure_summary  cell of lines, one per insert that had failures, e.g.
-%                      'Tomorrow (2026-12-09): *3 out of 25* failed'
-%     failures         cell of failed entries from attempt_insert_schedule
-%                      (index, subject_fullname, date, error_message)
+%   notes            cell of lines for rig_scheduling, e.g. that today was
+%                    empty and was filled from an earlier day
+%   failure_summary  cell of lines, one per insert that had failures, e.g.
+%                    'Tomorrow (2026-12-09): *3 out of 25* failed'
+%   failures         cell of failed entries from attempt_insert_schedule
+%                    (index, subject_fullname, date, error_message)
 %
 %   Sends one plain message to rig_scheduling with every note, and one rich
 %   message to dev_notifications (mentioning the devs group) with every
-%   failure, the first max_failures of them in detail. Nothing is sent for an
-%   empty list. A Slack error is a warning, so it doesn't fail the nightly job.
+%   failure, the first 5 of them in detail. Nothing is sent for an empty
+%   list. It never throws: a Slack error is a warning, so it doesn't fail the
+%   nightly job or replace the error the job is passing on.
 %
 %   Name-value options (for tests):
 %     'notify_fn'       default @send_slack_notification
 %     'rich_notify_fn'  default @send_slack_notification_rich
 %     'mention_users'   default: the devs group from lab.SlackGroups
-%     'max_failures'    failures shown in detail (5)
 
+    MAX_FAILURES = 5;
     p = inputParser;
     addParameter(p, 'notify_fn', @send_slack_notification);
     addParameter(p, 'rich_notify_fn', @send_slack_notification_rich);
     addParameter(p, 'mention_users', []);
-    addParameter(p, 'max_failures', 5, @isnumeric);
     parse(p, varargin{:});
     opt = p.Results;
-
-    notes = field_or_empty(report, 'notes');
-    failure_summary = field_or_empty(report, 'failure_summary');
-    failures = field_or_empty(report, 'failures');
 
     if ~isempty(notes)
         try
@@ -50,18 +45,18 @@ function report_schedule_population(report, varargin)
 
     text = sprintf('*Schedule insertion failures*\n\n%s', strjoin(failure_summary, newline));
     sections = {};
-    for i = 1:min(numel(failures), opt.max_failures)
+    for i = 1:min(numel(failures), MAX_FAILURES)
         entry = failures{i};
         section = struct();
         section.title = sprintf('Entry %d - %s', entry.index, entry.subject_fullname);
         section.text = sprintf('*Date*: %s\n*Error*: %s', entry.date, entry.error_message);
         sections{end+1} = section; %#ok<AGROW>
     end
-    if numel(failures) > opt.max_failures
+    if numel(failures) > MAX_FAILURES
         note_section = struct();
         note_section.title = '';
         note_section.text = sprintf('_... and %d more failures not shown_', ...
-            numel(failures) - opt.max_failures);
+            numel(failures) - MAX_FAILURES);
         sections{end+1} = note_section;
     end
 
@@ -79,13 +74,5 @@ function report_schedule_population(report, varargin)
     if ~delivered
         warning('populate_schedule_for_tomorrow:SlackError', ...
             'Failed sending Slack notification: %s', reason);
-    end
-end
-
-
-function value = field_or_empty(s, name)
-    value = {};
-    if isfield(s, name) && ~isempty(s.(name))
-        value = s.(name);
     end
 end

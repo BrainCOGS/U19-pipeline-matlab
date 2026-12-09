@@ -8,6 +8,7 @@ function populate_schedule_for_tomorrow()
     notes = {};
     failure_summary = {};
     failures = {};
+    caught = [];
 
     try
         today = datetime('now','Format','yyyy-MM-dd');
@@ -82,31 +83,18 @@ function populate_schedule_for_tomorrow()
                 fprintf('All entries inserted successfully.\n');
             end
         end
-    catch err
-        % What happened before the error is still sent; populate_tables
-        % reports the error itself.
-        % A failure to report must not replace the error being rethrown.
-        try
-            report_schedule_population(schedule_report(notes, failure_summary, failures));
-        catch report_err
-            warning('populate_schedule_for_tomorrow:ReportFailed', ...
-                'Could not report what was collected before the error: %s', report_err.message);
-        end
-        rethrow(err);
+    catch caught
     end
 
     % One message to rig_scheduling (notes) and one to dev_notifications
-    % (every insert failure, today's and tomorrow's).
-    report_schedule_population(schedule_report(notes, failure_summary, failures));
+    % (every insert failure, today's and tomorrow's). After an error, what
+    % happened before it is still sent (the report never throws), and the
+    % error is passed on for populate_tables to report.
+    report_schedule_population(notes, failure_summary, failures);
+    if ~isempty(caught)
+        rethrow(caught);
+    end
 
-end
-
-
-function report = schedule_report(notes, failure_summary, failures)
-    report = struct();
-    report.notes = notes;
-    report.failure_summary = failure_summary;
-    report.failures = failures;
 end
 
 
