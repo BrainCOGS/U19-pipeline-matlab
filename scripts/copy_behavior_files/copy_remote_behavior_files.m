@@ -20,7 +20,8 @@ function [final_status, msg, missing_files, aborted_runs] = copy_remote_behavior
 %                  - it has no acquisition.Session row (the rig inserts one
 %                    when it saves the file at the end of training)
 %                  - it ran before yesterday, so it isn't still running
-%                  - there is no file on the rig, and none on cup
+%                  - there is no file on the rig, and none on cup, while the
+%                    rig's drive (or share) for the file is there
 %                  - the folder on cup that holds every behavior file
 %                    (BehaviorRootDataDir) is reachable, and the session's
 %                    file belongs under it, so a cup outage (or a file kept
@@ -101,8 +102,10 @@ for i=1:length(session_info)
         reason = sprintf(' (cup path not resolved: %s)', err.message);
     end
     % Only a file that belongs under the reachable behavior folder can be
-    % known to be missing.
-    flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root);
+    % known to be missing, and only when the rig's own drive (or share) for
+    % it is there: a disconnected D: or share isn't "no file on the rig".
+    flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root) && ...
+        local_root_reachable(session_info(i).local_path_behavior_file);
     can_flag = flaggable && session_date <= latest_aborted;
     if ~(recent || can_flag)
         continue
@@ -155,6 +158,17 @@ function root = behavior_root_on_cup()
     catch
         % Unknown: nothing is flagged.
     end
+end
+
+
+function reachable = local_root_reachable(path)
+% Whether the drive (C:\) or share (\\server\share) the rig saved to is there.
+% Unknown kinds of path count as unreachable, so nothing is flagged.
+    root = regexp(path, '^[A-Za-z]:[\\/]', 'match', 'once');
+    if isempty(root)
+        root = regexp(path, '^(\\\\|//)[^\\/]+[\\/][^\\/]+', 'match', 'once');
+    end
+    reachable = ~isempty(root) && isfolder(root);
 end
 
 

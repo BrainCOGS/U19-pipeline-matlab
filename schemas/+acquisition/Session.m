@@ -144,6 +144,14 @@ classdef Session < dj.Imported
             % so, instead of the foreign key's error, and the session is
             % reported until the level is added. It is not stored as Towers:
             % the Towers tables would then take it as a Towers session.
+            % Checked against the database on 2026-12-08: every session
+            % started since 2021 is Towers, and the 1,385 AirPuffs and
+            % LinearTrack sessions (2019-2020) were already stored with their
+            % own task and have no TowersSession, SessionManipulation or
+            % OptogeneticSession rows. So this changes nothing for the rig's
+            % insert or for the tables restricted to task = "Towers" unless
+            % another task is run again, and then its levels need adding to
+            % task.TaskLevelParameterSet first.
             key.task = started_task;
             if ~exists(task.TaskLevelParameterSet & ...
                     struct('task', started_task, 'level', key.level, 'set_id', key.set_id))

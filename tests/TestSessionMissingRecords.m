@@ -114,8 +114,10 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % The behavior folder on cup (where every behavior file goes, not
             % the rig's folder) is reachable and holds the session's path, so
             % an outage or another share isn't "no file".
-            testCase.verifySubstring(code, ['flaggable = unfinished && isempty(reason) && ' ...
-                'is_under(new_remote_file, behavior_root);']);
+            testCase.verifyNotEmpty(regexp(code, ['flaggable = unfinished && isempty\(reason\) && ' ...
+                'is_under\(new_remote_file, behavior_root\) && \.\.\.\s*' ...
+                'local_root_reachable\(session_info\(i\)\.local_path_behavior_file\);'], 'once'), ...
+                'a session is flagged while the rig''s drive for its file is missing');
             testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
             testCase.verifyNotEmpty(regexp(code, ['if ~\(recent \|\| can_flag\)\s*continue\s*end\s*' ...
                 'if ~isempty\(new_remote_file\) && isfile\(new_remote_file\)\s*continue\s*end\s*if can_flag'], ...
@@ -696,10 +698,45 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % missing file meanwhile.
             code = TestSessionMissingRecords.source('scripts/copy_behavior_files/copy_remote_behavior_files.m');
             testCase.verifySubstring(code, ...
-                'flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root);');
+                'flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root) && ...');
             testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
             testCase.verifyNotEmpty(regexp(code, ...
                 'elseif flaggable\s*continue\s*elseif recent\s*missing_files\{end\+1\}', 'once'));
+        end
+
+        function testMissingRigDriveIsNotAnAbortedRun(testCase)
+            % A file saved to a drive or share that isn't there tonight
+            % (a disconnected D:) isn't "no file on the rig".
+            code = strjoin(TestScheduledTaskScripts.read_lines( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m'), newline);
+            body = regexp(code, 'function reachable = local_root_reachable\(.*?\nend\n', 'match', 'once');
+            testCase.assertNotEmpty(body);
+            folder = tempname;
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, 's'));
+            fid = fopen(fullfile(folder, 'local_root_reachable.m'), 'w');
+            fwrite(fid, body);
+            fclose(fid);
+            addpath(folder);
+            testCase.addTeardown(@() rmpath(folder));
+            reachable = @(p) feval('local_root_reachable', p);
+            system_drive = getenv('SystemDrive');  % C: on Windows
+            if ispc && ~isempty(system_drive)
+                testCase.verifyTrue(reachable([system_drive '\Data\Raw\behavior\x.mat']));
+            end
+            % A drive letter that no machine here has.
+            missing_drive = '';
+            for letter = 'QRSTUVWXYZ'
+                if ~isfolder([letter ':\'])
+                    missing_drive = letter;
+                    break
+                end
+            end
+            testCase.assumeNotEmpty(missing_drive);
+            testCase.verifyFalse(reachable([missing_drive ':\Data\x.mat']));
+            testCase.verifyFalse(reachable('\\no-such-server-u19\share\x.mat'));
+            testCase.verifyFalse(reachable('relative\x.mat'));
+            testCase.verifyFalse(reachable(''));
         end
 
         function testFigCopyDoesNotHideAFailedBehaviorCopy(testCase)

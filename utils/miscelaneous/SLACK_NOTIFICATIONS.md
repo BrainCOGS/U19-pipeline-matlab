@@ -133,7 +133,8 @@ the rest show as path unknown. Runs aborted before a file
 was saved are flagged `invalid_session` by the rig's copy job, the only place
 that sees both the rig and cup: only when the session is unfinished, was never
 ingested, ran before yesterday, and has no file on the rig or on cup while the
-behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path.
+behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path,
+and the rig's drive (or share) for the file is there.
 Until then (today and yesterday) the copy job doesn't log them as missing
 files. Any left (the copy job isn't running) are
 listed under "behavior file not on cup". There is no age limit:
