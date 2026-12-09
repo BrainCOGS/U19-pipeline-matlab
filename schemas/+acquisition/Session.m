@@ -33,29 +33,52 @@ classdef Session < dj.Imported
  
         function makeTuples(self, key)
             
-            [status, data] = lab.utils.read_behavior_file(key);
-            
+            % Only the log variable is read, whatever the task: it is all
+            % that is ingested, and a file without one isn't loaded in full
+            % on every run.
+            [status, data] = lab.utils.read_behavior_file(key, [], true);
+
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(data,'log') && isfield(data.log, 'session')
-                        log = data.log;
-                        self.insertSessionFromFile_Towers(key, log);
-                    else
-                        disp(['File does not match expected Towers behavioral file for session ', ...
-                            sprintf('%s %s #%d', key.subject_fullname, key.session_date, key.session_number)])
-                    end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                %Check if it is a real behavioral file. If not, it is thrown
+                %so populate_tables reports why the session isn't ingested;
+                %someone flags it invalid_session.
+                if ~(isfield(data,'log') && isfield(data.log, 'session'))
+                    error('acquisition:Session:NotABehaviorFile', ...
+                        'The behavior file of session %s %s #%d has no log.session; flag it invalid_session if it is not a ViRMEn session', ...
+                        key.subject_fullname, key.session_date, key.session_number);
                 end
-                
-                
+                %Errors inserting the session row are thrown, not printed, so
+                %populate returns the failed key and populate_tables reports
+                %it to Slack.
+                try
+                    self.insertSessionRowFromFile_Towers(key, data.log);
+                catch err
+                    throw(addCause(MException('acquisition:Session:InsertFailed', ...
+                        'Could not insert session %s %s #%d: %s', ...
+                        key.subject_fullname, key.session_date, key.session_number, ...
+                        err.message), err));
+                end
+                %A failure in the follow-up records (water, manipulations,
+                %subtasks, video) doesn't stop the session and everything
+                %after it being ingested. The row is in, so populate never
+                %tries them again: the failure is kept for populate_tables,
+                %which reports it with the populate errors.
+                try
+                    self.insertSessionDetailsFromFile_Towers(key, data.log);
+                catch err
+                    details = addCause(MException('acquisition:Session:DetailsFailed', ...
+                        ['Session %s %s #%d was inserted without all its records ' ...
+                         '(water, manipulations, subtasks, video), which are not ' ...
+                         'tried again; add the missing ones by hand: %s'], ...
+                        key.subject_fullname, key.session_date, key.session_number, ...
+                        err.message), err);
+                    warning(details.identifier, '%s', details.message);
+                    session_details_failures(key, details);
+                end
             end
-            % A file that can't be read yet is usually still being copied, so
-            % the session is tried again on the next run; it is not marked
-            % invalid. find_sessions_missing_records reports it after 3 days.
-            
+            % A file that can't be read yet (status 0) is usually still being
+            % copied, so the session is just tried again on the next run.
+
         end
     end
  
@@ -64,18 +87,31 @@ classdef Session < dj.Imported
  
         function insertSessionFromFile_Towers(self,key,log)
             % Insert session record from behavioralfile in towersTask
-            % Called at the end of training or when populating session
+            % Called at the end of training (on the rig) and by ingestion
+            % scripts; populate calls the two steps itself.
             % Input
             % self         = acquisition.Session instance
             % key  = structure with required fields: (subject_fullname, date, session_no)
             % log          = behavioral file as stored in Virmen
- 
- 
+
+            self.insertSessionRowFromFile_Towers(key, log);
+            self.insertSessionDetailsFromFile_Towers(key, log);
+        end
+
+        function insertSessionRowFromFile_Towers(self,key,log)
+            % Insert the acquisition.Session row itself from the behavioral file
+
             key.session_start_time = sprintf('%d-%02d-%02d %02d:%02d:00', log.session.start(1), log.session.start(2), log.session.start(3), log.session.start(4), log.session.start(5));
             key.session_end_time = sprintf('%d-%02d-%02d %02d:%02d:00', log.session.end(1), log.session.end(2), log.session.end(3), log.session.end(4), log.session.end(5));
  
             key.stimulus_bank = log.block.stimulusBank;
-            key.task = 'Towers';
+            % The task the session was started as, not always Towers:
+            % AirPuffs and LinearTrack sessions are stored as such, and the
+            % Towers tables take only Towers sessions.
+            key.task = fetch1(acquisition.SessionStarted & struct( ...
+                'subject_fullname', key.subject_fullname, ...
+                'session_date', key.session_date, ...
+                'session_number', key.session_number), 'task');
  
             %Support when behavioral files has 2 "versions"
             if length(log.version) > 1
@@ -90,7 +126,20 @@ classdef Session < dj.Imported
  
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
- 
+
+            % (task, level, set_id) must be a task.TaskLevelParameterSet row,
+            % and ingest_task_tables adds only Towers levels: a missing level
+            % is reported until someone adds it, instead of the session being
+            % stored as Towers.
+            if ~exists(task.TaskLevelParameterSet & ...
+                    struct('task', key.task, 'level', key.level, 'set_id', key.set_id))
+                error('acquisition:Session:TaskLevelMissing', ...
+                    ['Session %s %s #%d: task.TaskLevelParameterSet has no %s level %d ' ...
+                     '(set %d); add it and the session is ingested on the next run'], ...
+                    key.subject_fullname, key.session_date, key.session_number, ...
+                    key.task, key.level, key.set_id);
+            end
+
             %Check for log.animal.protocol in file, not all beh files have it
             if isstruct(log.animal) && isfield(log.animal, 'protocol')
                 protocol3 = func2str(log.animal.protocol);
@@ -139,7 +188,12 @@ classdef Session < dj.Imported
  
             %and insert this session:
             insert(acquisition.Session, key)
- 
+        end
+
+        function insertSessionDetailsFromFile_Towers(self,key,log) %#ok<INUSL>
+            % Insert the records that go with an inserted session: water
+            % earned, manipulations, subtasks and video
+
             %Update water earned from behavioral file
             water_earned_key = struct();
             water_earned_key.subject_fullname = key.subject_fullname;
