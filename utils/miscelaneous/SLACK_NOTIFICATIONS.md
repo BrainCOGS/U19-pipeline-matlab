@@ -108,6 +108,40 @@ populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersB
 report_populate_errors(populate_errors);
 ```
 
+### `report_sessions_missing_records.m`
+`scripts/populate_tables.m` also sends one message to
+`automation_pipeline_error_notification` listing the sessions that still lack
+records at least 3 days after they ran (`find_sessions_missing_records`): no
+`acquisition.Session` (any task), `acquisition.SessionBlock`,
+`behavior.TowersSession` or a good block in `behavior.TowersBlock`. Each rig
+gets one section with how many sessions have no
+behavior file on cup (the rig's copy job) and how many have a file that wasn't
+ingested, plus a few examples. The pipeline no longer sets `is_bad_session` or
+`invalid_session` when a file is missing; someone decides from this message,
+and flagging a session either way takes it out of the next one.
+The message is sent again when a new session appears, or on the next calendar
+day while sessions are still missing (days, not 24 hours, because the nightly
+run ends at a different time each night). Sessions being ingested send nothing;
+one message says when the list is empty. The check looks at cup for each
+session, so it runs once a day (the list goes by session date, so it only grows
+from one day to the next), and again on the next run only if Slack didn't
+accept its message. At most 120 s are spent on cup, newest sessions first, and
+the rest show as path unknown. Runs aborted before a file was saved have no
+file anywhere; they are listed under "behavior file not on cup" until someone
+flags them `invalid_session`. There is no age limit:
+the pipeline retries these sessions for ever, finished or not (the rig sets
+`is_finished` only after its own insert succeeds, so a saved session can be
+unfinished), and one stays in the message until it is ingested or flagged by
+hand.
+The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
+(MATLAB's settings folder, which survives reboots). Each user and machine that
+runs `populate_tables` has its own, and a lost file means one extra message.
+
+```matlab
+% populate_tables passes the function, so it isn't run again on a day it ran
+report_sessions_missing_records(@find_sessions_missing_records);
+```
+
 ### `collate_messages.m`
 Joins many failures into one alert's text (`N failure(s):` and one line each, the
 rest counted, kept under 2000 characters), so a job that fails many times sends
@@ -300,8 +334,9 @@ fetch(lab.SlackGroups, '*')
 - Check message size: Slack rejects a block over 3000 characters, so
   `send_slack_notification_rich` cuts longer text
 - `send_slack_notification_rich` returns false (with a warning) when the message
-  wasn't sent; it never throws. `report_populate_errors` and
-  `notify_scheduled_task_failure` use that result (through `slack_delivered`),
+  wasn't sent; it never throws. `report_populate_errors`,
+  `report_sessions_missing_records` and `notify_scheduled_task_failure` use
+  that result (through `slack_delivered`),
   so an alert Slack didn't accept isn't taken as sent
 
 ### Users/Groups Not Mentioned
