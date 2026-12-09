@@ -49,4 +49,4 @@ for i=1:length(session_info)
     
 end
 
-msg = collate_messages(failures, 10);
+msg = collate_messages(failures);

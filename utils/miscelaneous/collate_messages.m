@@ -1,44 +1,34 @@
-function msg = collate_messages(lines, max_lines, max_chars, label)
+function msg = collate_messages(lines)
 % COLLATE_MESSAGES Join many failure messages into one alert's text.
 %
-%   msg = collate_messages(lines, max_lines, max_chars, label)
+%   msg = collate_messages(lines)
 %
-%   lines      cell array of one-line failure messages
-%   max_lines  how many to list (default 10); the rest are counted
-%   max_chars  longest the text may be (default 2000), so the alert fits in
-%              one Slack block (3000 characters, more is rejected) with room
-%              for the alert's own words. Each line is cut to a fifth of it,
-%              and lines that don't fit are counted with the rest.
-%   label      what the lines are, in the header (default 'failure(s)')
+%   lines  cell array of one-line failure messages
 %
-%   Returns '' for no lines, otherwise "N <label>:" and one line each, so a
-%   job that fails many times sends one message that names every failure
-%   instead of only the last one.
+%   Returns '' for no lines, otherwise "N failure(s):" and the first 10, one
+%   per line, with the rest counted, so a job that fails many times sends one
+%   message that names its failures instead of only the last one. The text
+%   stays under 2000 characters (each line cut to 400, and lines that don't
+%   fit counted with the rest), so the alert fits in one Slack block (3000
+%   characters, more is rejected) with room for the alert's own words.
 %
 % Example:
 %   collate_messages({'a.mat: Access is denied', 'b.mat: No space left'})
 
-    if nargin < 2 || isempty(max_lines)
-        max_lines = 10;
-    end
-    if nargin < 3 || isempty(max_chars)
-        max_chars = 2000;
-    end
-    if nargin < 4 || isempty(label)
-        label = 'failure(s)';
-    end
+    MAX_LINES = 10;
+    MAX_CHARS = 2000;
     if isempty(lines)
         msg = '';
         return
     end
 
     n = numel(lines);
-    max_line_chars = floor(max_chars / 5);
+    max_line_chars = floor(MAX_CHARS / 5);
     % Room kept for the header and the "... and N more" line.
-    budget = max_chars - 60;
+    budget = MAX_CHARS - 60;
     msg = '';
     shown = 0;
-    for i = 1:min(n, max_lines)
+    for i = 1:min(n, MAX_LINES)
         line = ['- ' strtrim(lines{i})];
         if numel(line) > max_line_chars
             line = [line(1:max_line_chars - 3) '...'];
@@ -49,7 +39,7 @@ function msg = collate_messages(lines, max_lines, max_chars, label)
         msg = [msg newline line]; %#ok<AGROW>
         shown = shown + 1;
     end
-    msg = sprintf('%d %s:%s', n, label, msg);
+    msg = sprintf('%d failure(s):%s', n, msg);
     if n > shown
         msg = sprintf('%s\n... and %d more', msg, n - shown);
     end

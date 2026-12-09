@@ -1,7 +1,7 @@
-function [final_status, msg, failures] = copy_remote_video_files(location, video_type)
+function [final_status, failures] = copy_remote_video_files(location, video_type)
 % final_status  0 if any copy failed
-% msg           every failed copy, collated into one message
-% failures      one line per failed copy, for a caller collating several runs
+% failures      one line per failed copy; the caller collates them with
+%               collate_messages
 
 if nargin == 1
     video_type = 'pupillometry';
@@ -44,6 +44,3 @@ for i=1:length(session_info)
     end
 
 end
-
-% Every failed copy in one message, not only the last one
-msg = collate_messages(failures, 10);

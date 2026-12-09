@@ -32,7 +32,7 @@ try
         % An error in one type is reported with the other type's failures
         % instead of replacing them.
         try
-            [final_status, ~, failures] = copy_remote_video_files(rig, video_type{1});
+            [final_status, failures] = copy_remote_video_files(rig, video_type{1});
         catch copy_err
             final_status = 0;
             failures = {sprintf('Unhandled error: %s', copy_err.message)};
@@ -57,7 +57,7 @@ try
             error_options = {'error_info', type_error_info};
         end
         notify_scheduled_task_failure(task_name, rig, sprintf( ...
-            'copy_remote_video_files failed:\n%s', collate_messages(copy_failures, 10)), ...
+            'copy_remote_video_files failed:\n%s', collate_messages(copy_failures)), ...
             error_options{:});
     end
 catch err
