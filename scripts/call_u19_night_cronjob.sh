@@ -23,8 +23,14 @@ cron_failure_resume
 # file and still exits 0; those files are put back to the pulled version (the
 # edits stay in `git stash list`) so MATLAB never runs on conflict markers.
 # Any problem is reported, and populate still runs on the code checked out.
+# Handlers from U19-pipeline-python#240 on send these as warnings; older ones
+# only have cron_failure_report, which words it as a failure.
 report_pull_problem() {
-    ( cron_failure_report 1 "$1 (the nightly populate continues)" ) || true
+    if declare -F cron_failure_warn >/dev/null; then
+        cron_failure_warn "$1; the nightly populate continues"
+    else
+        ( cron_failure_report 1 "$1 (the nightly populate continues)" ) || true
+    fi
 }
 
 pull_repo() {
