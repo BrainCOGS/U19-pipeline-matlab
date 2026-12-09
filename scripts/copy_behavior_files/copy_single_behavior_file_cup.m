@@ -33,10 +33,15 @@ if isfile(local_path_behavior_file)
         
         fig_files = fileNames(idx_fig_files);
         %For each same date fig file, copy it to new location
+        % A fig file's result must not overwrite a failed behavior file copy.
         for j=1:length(fig_files)
             new_fig_file = fullfile(remote_dir, fig_files{j});
             local_fig_file = fullfile(local_dir, fig_files{j});
-            [status, msg] = copyfile(local_fig_file, new_fig_file);
+            [fig_status, fig_msg] = copyfile(local_fig_file, new_fig_file);
+            if ~fig_status
+                status = 0;
+                msg = strtrim(sprintf('%s %s: %s', msg, fig_files{j}, fig_msg));
+            end
         end
         
     end

@@ -1,4 +1,7 @@
-function [final_status, msg] = copy_remote_video_files(location, video_type)
+function [final_status, msg, failures] = copy_remote_video_files(location, video_type)
+% final_status  0 if any copy failed
+% msg           every failed copy, collated into one message
+% failures      one line per failed copy, for a caller collating several runs
 
 if nargin == 1
     video_type = 'pupillometry';
@@ -23,10 +26,10 @@ else
 end
 
 final_status = 1;
-msg = '';
+failures = {};
 % For each of the sessions copy corresponding files
 for i=1:length(session_info)
-    
+
     % Check if local file exists
     if isfile(session_info(i).local_path_video_file)
         new_video_file = fullfile(raw_dir, session_info(i).remote_path_video_file);
@@ -35,8 +38,12 @@ for i=1:length(session_info)
         % Report when something happened while copying files
         if ~status
             final_status = 0;
-            msg = this_msg;
+            failures{end+1} = sprintf('%s: %s', session_info(i).local_path_video_file, ...
+                strtrim(this_msg)); %#ok<AGROW>
         end
     end
-    
+
 end
+
+% Every failed copy in one message, not only the last one
+msg = collate_messages(failures, 10);
