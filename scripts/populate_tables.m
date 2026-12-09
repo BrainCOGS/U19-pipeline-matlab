@@ -88,4 +88,13 @@ populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersS
 populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSubjectCumulativePsychLevel');
 populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSessionPsychTask');
 
+% Sessions still without records 3 days after they ran (e.g. the behavior file
+% never reached cup) go to automation_pipeline_error_notification in one
+% message, at most once a day. Nothing flags them bad any more.
+try
+    report_sessions_missing_records(@find_sessions_missing_records);
+catch err
+    populate_errors = add_populate_failure(populate_errors, 'report_sessions_missing_records', struct([]), err);
+end
+
 report_populate_errors(populate_errors);

@@ -49,12 +49,10 @@ classdef TowersSession < dj.Imported
                 else
                     disp(['File does not match expected Towers behavioral file: ', data_dir])
                 end
-            else
-                days_from_session = days(datetime('now') - datetime(key.session_date));
-                if days_from_session > 3
-                    update(acquisition.Session & key, 'is_bad_session', 1);
-                end
             end
+            % An unreadable file is tried again on the next run, not marked
+            % bad: it is usually still being copied from the rig.
+            % find_sessions_missing_records reports it after 3 days.
             
         end
     end

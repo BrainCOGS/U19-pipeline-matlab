@@ -22,6 +22,10 @@ session_comments=''         : varchar(2048)                 # Text to indicate s
 classdef Session < dj.Imported
     
     properties
+        % Every session not flagged invalid is retried each run, whatever
+        % its task and is_finished (the rig sets that only after its own
+        % insert succeeds); find_sessions_missing_records reports those
+        % still not ingested after 3 days.
         keySource =  acquisition.SessionStarted & struct('invalid_session', 0);
     end
  
@@ -47,12 +51,10 @@ classdef Session < dj.Imported
                 end
                 
                 
-            else
-                days_from_session = days(datetime('now') - datetime(key.session_date));
-                if days_from_session > 3
-                    update(acquisition.SessionStarted & key, 'invalid_session', 1);
-                end
             end
+            % A file that can't be read yet is usually still being copied, so
+            % the session is tried again on the next run; it is not marked
+            % invalid. find_sessions_missing_records reports it after 3 days.
             
         end
     end
