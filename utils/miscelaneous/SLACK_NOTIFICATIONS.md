@@ -108,6 +108,13 @@ populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersB
 report_populate_errors(populate_errors);
 ```
 
+### `collate_messages.m`
+Joins many failures into one alert's text (`N failure(s):` and one line each, the
+rest counted, kept under 2000 characters), so a job that fails many times sends
+one message that names the first failures and still fits in a Slack block. The
+nightly behavior and video copy jobs use it; the video job
+sends one alert for both video types.
+
 ## Parameters Reference
 
 ### `send_slack_notification_rich` Parameters
