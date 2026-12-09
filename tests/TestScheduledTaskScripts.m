@@ -36,6 +36,22 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
             hits = regexp(lines, pattern, 'once');
             idx = find(~cellfun(@isempty, hits), 1);
         end
+
+        function code = source(relative_path)
+        % Source without full-line comments.
+            code = strjoin(TestScheduledTaskScripts.read_lines(relative_path), newline);
+            code = regexprep(code, '^\s*%[^\n]*', '', 'lineanchors');
+        end
+
+        function verify_files_parse(testCase, files)
+        % Each file (path relative to the repo) parses.
+            for i = 1:numel(files)
+                messages = checkcode(fullfile(TestScheduledTaskScripts.repo_root(), files{i}));
+                bad = regexp({messages.message}, 'Parse error|unterminated|Invalid', 'once');
+                testCase.verifyTrue(all(cellfun(@isempty, bad)), ...
+                    sprintf('%s does not parse: %s', files{i}, strjoin({messages.message}, '; ')));
+            end
+        end
     end
 
     methods(Test)
