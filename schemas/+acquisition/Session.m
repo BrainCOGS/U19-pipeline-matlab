@@ -38,7 +38,8 @@ classdef Session < dj.Imported
                         log = data.log;
                         self.insertSessionFromFile_Towers(key, log);
                     else
-                        disp(['File does not match expected Towers behavioral file: ', acqsession_file])
+                        disp(['File does not match expected Towers behavioral file for session ', ...
+                            sprintf('%s %s #%d', key.subject_fullname, key.session_date, key.session_number)])
                     end
                 catch err
                     disp(err.message)
