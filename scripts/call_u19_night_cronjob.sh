@@ -18,18 +18,33 @@ source /home/u19prod@pu.win.princeton.edu/.bashrc
 source /home/u19prod@pu.win.princeton.edu/.bash_profile
 cron_failure_resume
 
-# Fast-forward only, without --autostash: local edits that clash with upstream
-# make the pull fail (instead of leaving conflict markers in the tree). A failed
-# pull is reported, and populate still runs on the code that is checked out.
+# --autostash keeps harmless local edits on the prod checkouts across pulls.
+# When a stashed edit clashes with upstream, git leaves conflict markers in the
+# file and still exits 0; those files are put back to the pulled version (the
+# edits stay in `git stash list`) so MATLAB never runs on conflict markers.
+# Any problem is reported, and populate still runs on the code checked out.
+report_pull_problem() {
+    ( cron_failure_report 1 "$1 (the nightly populate continues)" ) || true
+}
+
 pull_repo() {
-    cd "$1"
-    if ! git pull --ff-only; then
-        ( cron_failure_report 1 "git pull --ff-only in $1 (the nightly populate continues on the current checkout)" ) || true
+    local dir=$1 conflicted
+    if ! cd "$dir" || ! git pull --autostash; then
+        report_pull_problem "git pull --autostash in $dir"
+        return 0
+    fi
+    conflicted=$(git diff --name-only --diff-filter=U)
+    if [ -n "$conflicted" ]; then
+        git diff -z --name-only --diff-filter=U | xargs -0 git checkout HEAD --
+        git reset -q
+        report_pull_problem "git pull --autostash in $dir: local edits conflicted in $(echo $conflicted), reset to upstream, edits kept in git stash"
     fi
 }
 
 pull_repo "/home/u19prod@pu.win.princeton.edu/Datajoint_projs/ViRMEn/"
 pull_repo "/home/u19prod@pu.win.princeton.edu/Datajoint_projs/U19-pipeline-matlab/"
+
+cd "/home/u19prod@pu.win.princeton.edu/Datajoint_projs/U19-pipeline-matlab/"
 matlab -nodisplay -nosplash -nodesktop -batch "run 'scripts/startup_virtual_machine.m'; run 'scripts/populate_tables.m';"
 
 
