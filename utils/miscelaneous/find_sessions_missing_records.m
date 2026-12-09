@@ -1,11 +1,11 @@
-function missing = find_sessions_missing_records(varargin)
+function missing = find_sessions_missing_records()
 % FIND_SESSIONS_MISSING_RECORDS Sessions that still lack pipeline records
 % some days after they ran, e.g. because the behavior file never reached cup.
 %
-%   missing = find_sessions_missing_records(...)
+%   missing = find_sessions_missing_records()
 %
 %   A session that started on a rig and isn't flagged invalid_session is
-%   expected to have, at least min_age_days after it ran:
+%   expected to have, at least 3 days after it ran:
 %     acquisition.Session       (every task)
 %     acquisition.SessionBlock  (Towers sessions, unless is_bad_session = 1)
 %     behavior.TowersSession    (Towers sessions, unless is_bad_session = 1)
@@ -16,7 +16,7 @@ function missing = find_sessions_missing_records(varargin)
 %   is_bad_session by hand when the session really is bad, which takes it
 %   out of the list.
 %
-%   There is no age limit by default: the pipeline retries these sessions
+%   There is no age limit: the pipeline retries these sessions
 %   for ever, so they stay in the alert until they are ingested or flagged,
 %   rather than being retried with nobody told.
 %
@@ -24,40 +24,20 @@ function missing = find_sessions_missing_records(varargin)
 %   cup. They are listed, under 'behavior file not on cup', until someone
 %   flags them invalid_session.
 %
-%   Name-value options:
-%     'min_age_days'           days before a session is expected to be done (3)
-%     'max_age_days'           oldest sessions checked, in days (Inf: all)
-%     'today'                  for tests (default: today)
-%     'include_test_subjects'  include testuser* subjects (false)
-%     'check_files'            check whether the behavior file is on cup (true)
-%     'file_check_seconds'     time spent checking cup at most (120), newest
-%                              sessions first; the rest are reported as
-%                              unknown, so a slow or unreachable cup can't
-%                              hold up populate_tables
+%   testuser* subjects are left out. At most 120 s are spent looking for
+%   behavior files on cup, newest sessions first; the rest are reported as
+%   unknown, so a slow or unreachable cup can't hold up populate_tables.
 %
 %   Returns a struct array with subject_fullname, session_date,
-%   session_number, session_location, missing_table, file_on_cup (true,
-%   false or NaN when unknown) and is_finished.
+%   session_number, session_location, is_finished, missing_table and
+%   file_on_cup (true, false or NaN when unknown).
 
-    p = inputParser;
-    addParameter(p, 'min_age_days', 3, @isnumeric);
-    addParameter(p, 'max_age_days', Inf, @isnumeric);
-    addParameter(p, 'today', datetime('today'), @(t) isa(t, 'datetime'));
-    addParameter(p, 'include_test_subjects', false, @islogical);
-    addParameter(p, 'check_files', true, @islogical);
-    addParameter(p, 'file_check_seconds', 120, @isnumeric);
-    parse(p, varargin{:});
-    opt = p.Results;
+    MIN_AGE_DAYS = 3;
+    FILE_CHECK_SECONDS = 120;
 
     window = sprintf('session_date <= "%s"', ...
-        char(opt.today - days(opt.min_age_days), 'yyyy-MM-dd'));
-    if isfinite(opt.max_age_days)
-        window = sprintf('%s AND session_date >= "%s"', window, ...
-            char(opt.today - days(opt.max_age_days), 'yyyy-MM-dd'));
-    end
-    if ~opt.include_test_subjects
-        window = [window ' AND subject_fullname NOT LIKE "testuser%"'];
-    end
+        char(datetime('today') - days(MIN_AGE_DAYS), 'yyyy-MM-dd'));
+    window = [window ' AND subject_fullname NOT LIKE "testuser%"'];
 
     % Every check is restricted to these, so flagging a session
     % invalid_session (or is_bad_session below) takes it out of the alert.
@@ -82,59 +62,41 @@ function missing = find_sessions_missing_records(varargin)
         'behavior.TowersBlock',     good_blocks - proj(behavior.TowersBlock)
     };
 
-    missing = struct('subject_fullname', {}, 'session_date', {}, 'session_number', {}, ...
-        'session_location', {}, 'missing_table', {}, 'file_on_cup', {}, 'is_finished', {});
-    seen = {};
-    remote_paths = {};
+    missing = [];
     for c = 1:size(checks, 1)
         % Restricted by the relation, not by a list of keys, which DataJoint
         % warns about when it is long.
         info = fetch(acquisition.SessionStarted & proj(checks{c, 2}), 'session_location', ...
-            'new_remote_path_behavior_file', 'is_finished');
-        for i = 1:numel(info)
-            id = sprintf('%s|%s|%d', info(i).subject_fullname, info(i).session_date, ...
-                info(i).session_number);
-            if ismember(id, seen)
-                continue
-            end
-            seen{end+1} = id; %#ok<AGROW>
-            row.subject_fullname = info(i).subject_fullname;
-            row.session_date = info(i).session_date;
-            row.session_number = info(i).session_number;
-            row.session_location = info(i).session_location;
-            row.missing_table = checks{c, 1};
-            row.file_on_cup = NaN;
-            row.is_finished = info(i).is_finished;
-            missing(end+1) = row; %#ok<AGROW>
-            remote_paths{end+1} = info(i).new_remote_path_behavior_file; %#ok<AGROW>
+            'is_finished', 'new_remote_path_behavior_file');
+        if ~isempty(info)
+            [info.missing_table] = deal(checks{c, 1});
+            missing = [missing; info(:)]; %#ok<AGROW>
         end
     end
+    if isempty(missing)
+        missing = struct('subject_fullname', {}, 'session_date', {}, 'session_number', {}, ...
+            'session_location', {}, 'is_finished', {}, 'missing_table', {}, 'file_on_cup', {});
+        return
+    end
+    % Each session once, for the first record it lacks.
+    [~, first] = unique(arrayfun(@session_key_id, missing, 'UniformOutput', false), 'stable');
+    missing = reshape(missing(first), 1, []);
+    [missing.file_on_cup] = deal(NaN);
 
     % Newest sessions first, so when the time runs out the ones left unknown
     % are the oldest, which earlier alerts already listed.
-    if opt.check_files
-        [~, newest_first] = sort({missing.session_date});
-        file_check_spent = 0;
-        for i = fliplr(newest_first(:)')
-            if file_check_spent >= opt.file_check_seconds
-                break
-            end
-            started_check = tic;
-            missing(i).file_on_cup = file_on_cup(remote_paths{i});
-            file_check_spent = file_check_spent + toc(started_check);
+    [~, newest_first] = sort({missing.session_date});
+    file_check_spent = 0;
+    for i = fliplr(newest_first(:)')
+        if file_check_spent >= FILE_CHECK_SECONDS
+            break
         end
-    end
-end
-
-
-function on_cup = file_on_cup(remote_path)
-    on_cup = NaN;
-    try
-        [~, path] = lab.utils.get_path_from_official_dir(remote_path);
-        if ~isempty(path)
-            on_cup = isfile(path);
+        started_check = tic;
+        [path, problem] = resolve_cup_path(missing(i).new_remote_path_behavior_file);
+        if isempty(problem)
+            missing(i).file_on_cup = isfile(path);
         end
-    catch
-        % Unresolvable path: reported as unknown.
+        file_check_spent = file_check_spent + toc(started_check);
     end
+    missing = rmfield(missing, 'new_remote_path_behavior_file');
 end

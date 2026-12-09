@@ -66,21 +66,15 @@ for i=1:length(session_info)
     if ~recent
         continue
     end
-    try
-        [~, new_remote_file] = lab.utils.get_path_from_official_dir(session_info(i).new_remote_path_behavior_file);
-        reason = '';
-        if isempty(new_remote_file)
-            reason = ' (cup path not resolved)';
-        end
-    catch err
-        new_remote_file = '';
-        reason = sprintf(' (cup path not resolved: %s)', err.message);
-    end
-    if ~isempty(new_remote_file) && isfile(new_remote_file)
+    [new_remote_file, problem] = resolve_cup_path(session_info(i).new_remote_path_behavior_file);
+    if isempty(problem) && isfile(new_remote_file)
         continue
     end
+    if ~isempty(problem)
+        problem = sprintf(' (%s)', problem);
+    end
     missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
-        session_info(i).local_path_behavior_file, reason); %#ok<AGROW>
+        session_info(i).local_path_behavior_file, problem); %#ok<AGROW>
 
 end
 

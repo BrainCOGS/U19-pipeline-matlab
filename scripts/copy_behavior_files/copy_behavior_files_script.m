@@ -31,7 +31,7 @@ try
         % without its records (find_sessions_missing_records).
         log_scheduled_task_event(task_name, 'WARNING', sprintf( ...
             'rig=%s: no behavior file on the rig or on cup for %s', rig, ...
-            collate_messages(missing_files, 10, [], 'session(s)')));
+            collate_messages(missing_files, 'session(s)')));
     end
     if ~final_status
         successful_task = 0;

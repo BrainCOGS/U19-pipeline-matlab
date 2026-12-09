@@ -32,8 +32,6 @@ function sent = report_sessions_missing_records(missing, varargin)
 %                      populate_tables has its own, and a lost file means
 %                      the alert is sent again on the next run.)
 %     'repeat_days'    calendar days before the same sessions are sent again (1)
-%     'min_age_days'   only for the message text (3)
-%     'mention_users'  Slack ids to mention (default none)
 %     'slack_fn'       sends the message, called like send_slack_notification_rich
 %                      and returning true when Slack accepted it. For tests.
 %     'now'            the current time, for tests
@@ -47,8 +45,6 @@ function sent = report_sessions_missing_records(missing, varargin)
     addParameter(p, 'state_file', ...
         fullfile(prefdir, 'u19_sessions_missing_records.mat'), @ischar);
     addParameter(p, 'repeat_days', 1, @isnumeric);
-    addParameter(p, 'min_age_days', 3, @isnumeric);
-    addParameter(p, 'mention_users', {}, @iscell);
     addParameter(p, 'slack_fn', @send_slack_notification_rich, ...
         @(f) isa(f, 'function_handle'));
     addParameter(p, 'now', datetime('now'), @(t) isa(t, 'datetime'));
@@ -67,7 +63,9 @@ function sent = report_sessions_missing_records(missing, varargin)
         end
         missing = missing();
     end
-    ids = arrayfun(@session_id, missing, 'UniformOutput', false);
+    % The session only, so a session moving on to a later missing table (being
+    % ingested) isn't counted as new.
+    ids = arrayfun(@session_key_id, missing, 'UniformOutput', false);
 
     if isempty(missing)
         fprintf('No sessions missing records\n');
@@ -84,11 +82,12 @@ function sent = report_sessions_missing_records(missing, varargin)
         return
     end
 
-    text = sprintf(['%d session(s) are still missing pipeline records at least %d days ' ...
+    % 3 days: find_sessions_missing_records' MIN_AGE_DAYS.
+    text = sprintf(['%d session(s) are still missing pipeline records at least 3 days ' ...
         'after they ran. They are not flagged automatically: fix the copy or ' ...
         'ingestion, or set invalid_session / is_bad_session by hand if a session ' ...
         'really is bad. Sent again every %g day(s) while still missing.'], ...
-        numel(missing), opt.min_age_days, opt.repeat_days);
+        numel(missing), opt.repeat_days);
     sections = rig_sections(missing);
     fprintf('%s\n', text);
     for i = 1:numel(sections)
@@ -104,7 +103,7 @@ function sent = report_sessions_missing_records(missing, varargin)
     end
 
     sent = send(opt, 'title', 'Sessions missing records', 'emoji', ':warning:', ...
-        'text', text, 'sections', sections, 'mention_users', opt.mention_users);
+        'text', text, 'sections', sections);
     if sent
         write_state(opt.state_file, ids, opt.now, opt.now);
     end
@@ -161,14 +160,6 @@ function sections = rig_sections(missing)
         sections{end+1} = struct('title', '', 'text', ...
             sprintf('_... and %d more rigs_', numel(names) - MAX_RIGS));
     end
-end
-
-
-function id = session_id(row)
-% The session only, so a session moving on to a later missing table (being
-% ingested) isn't counted as new.
-    id = sprintf('%s|%s|%d', row.subject_fullname, row.session_date, ...
-        row.session_number);
 end
 
 
