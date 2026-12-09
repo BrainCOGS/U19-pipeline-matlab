@@ -37,7 +37,13 @@ catch err
 end
 
 % Populate behavior tables
+session_details_failures();  % forget any from an earlier run in this MATLAB
 populate_errors = populate_and_collect_errors(populate_errors, 'acquisition.Session');
+% Sessions inserted without all their follow-up records (water, manipulations,
+% subtasks, video): those records aren't tried again, so they are reported.
+[details_keys, details_errors] = session_details_failures();
+populate_errors = add_populate_failure(populate_errors, ...
+    'acquisition.Session follow-up records (not retried)', details_keys, details_errors);
 populate_errors = populate_and_collect_errors(populate_errors, 'acquisition.SessionBlock');
 populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersSession');
 populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersBlock');

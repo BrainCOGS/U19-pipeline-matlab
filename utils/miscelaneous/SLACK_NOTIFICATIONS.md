@@ -100,7 +100,10 @@ key that starts failing for another reason, doesn't hide a new failure: it is
 sent on the next run. Fewer failures send nothing. One
 message says when all failures have cleared. A message Slack didn't accept
 isn't remembered, so it is sent again on the next run. The last report is remembered in
-`<tempdir>/u19_populate_errors_last_report.mat`.
+`<tempdir>/u19_populate_errors_last_report.mat`. A session whose follow-up
+records (water, manipulations, subtasks, video) failed to insert is listed once
+under "acquisition.Session follow-up records (not retried)": its row is in, so
+nothing tries those records again, and someone adds the missing ones.
 
 ```matlab
 populate_errors = add_populate_failure();
@@ -132,7 +135,10 @@ flags them `invalid_session`. There is no age limit:
 the pipeline retries these sessions for ever, finished or not (the rig sets
 `is_finished` only after its own insert succeeds, so a saved session can be
 unfinished), and one stays in the message until it is ingested or flagged by
-hand.
+hand. `acquisition.Session` reports why a file can't be ingested (insert
+errors, a file without `log.session`) in the populate error report. The
+session keeps the task it was started as (`SessionStarted.task`), and only
+Towers sessions are expected to have Towers records.
 The last message is remembered in `<prefdir>/u19_sessions_missing_records.mat`
 (MATLAB's settings folder, which survives reboots). Each user and machine that
 runs `populate_tables` has its own, and a lost file means one extra message.
