@@ -22,8 +22,11 @@ classdef TestScheduledTaskFailureReporting < matlab.unittest.TestCase
     end
 
     methods(Static)
-        function record_call(calls, varargin)
+        function ok = record_call(calls, varargin)
+        % Records the call and, like send_slack_notification_rich, returns
+        % true for a message Slack accepted.
             calls(sprintf('call%d', calls.Count + 1)) = varargin;
+            ok = true;
         end
     end
 
@@ -104,7 +107,19 @@ classdef TestScheduledTaskFailureReporting < matlab.unittest.TestCase
             testCase.verifyEqual(double(calls.Count), 1);
             args = calls('call1');
             testCase.verifyEqual(args{1}, 'dev_notifications');
-            testCase.verifyFalse(any(contains(testCase.my_log_lines(), 'Slack alert not sent')));
+            testCase.verifyFalse(any(contains(testCase.my_log_lines(), 'Slack alert not')));
+        end
+
+        function testUndeliveredSlackAlertIsLogged(testCase)
+            % send_slack_notification_rich warns and returns false instead of
+            % throwing (e.g. webhook missing), so the log must say so.
+            scheduled_task_db_connected(true);
+            notify_scheduled_task_failure(testCase.TaskName, 'rig-under-test', ...
+                'copy failed', 'slack_fn', @(varargin) false);
+            lines = testCase.my_log_lines();
+            testCase.verifyTrue(any(contains(lines, '[WARNING]') & ...
+                contains(lines, 'Slack alert not delivered')), ...
+                'An alert Slack did not accept is not logged.');
         end
 
         function testSlackErrorIsStillOnlyAWarning(testCase)

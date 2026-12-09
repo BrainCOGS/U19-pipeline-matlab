@@ -1,4 +1,4 @@
-function send_slack_notification_rich(webhook_name, varargin)
+function ok = send_slack_notification_rich(webhook_name, varargin)
 % SEND_SLACK_NOTIFICATION_RICH Send a rich formatted message to Slack with blocks
 %
 % Args:
@@ -11,6 +11,13 @@ function send_slack_notification_rich(webhook_name, varargin)
 %       'emoji' - Emoji to use in title (default: ':rotating_light:')
 %       'mention_users' - Cell array of slack member IDs to mention
 %       'color' - Color for message accent (not used in blocks API)
+%
+% Returns true when Slack accepted the message, false when it was not sent
+% (webhook missing, database or HTTP error). Never throws.
+%
+% Text longer than Slack allows in one block (3000 characters, 2000 for a
+% field) is cut at a line end, so a long message is still delivered instead
+% of being rejected.
 %
 % Example:
 %   send_slack_notification_rich('rig_scheduling', ...
@@ -26,8 +33,22 @@ function send_slack_notification_rich(webhook_name, varargin)
 %       'title', 'Critical Error', ...
 %       'error_info', error_info);
 
+    % Bad arguments (e.g. a section whose text isn't char) are a warning too:
+    % callers rely on this never throwing.
+    try
+        ok = send_message(webhook_name, varargin{:});
+    catch e
+        ok = false;
+        warning('SlackNotification:BuildFailed', ...
+            'Could not build the rich Slack notification: %s', e.message);
+    end
+end
+
+
+function ok = send_message(webhook_name, varargin)
     % Constants
     HTTP_TIMEOUT_SECONDS = 10;
+    ok = false;
 
     % Parse input arguments
     p = inputParser;
@@ -94,7 +115,7 @@ function send_slack_notification_rich(webhook_name, varargin)
     if ~isempty(p.Results.text)
         text_section.type = 'section';
         text_content.type = 'mrkdwn';
-        text_content.text = p.Results.text;
+        text_content.text = fit_block_text(p.Results.text);
         text_section.text = text_content;
         blocks{end+1} = text_section;
     end
@@ -113,6 +134,7 @@ function send_slack_notification_rich(webhook_name, varargin)
                 sec_text.text = section.text;
             end
 
+            sec_text.text = fit_block_text(sec_text.text);
             sec.text = sec_text;
             blocks{end+1} = sec;
         end
@@ -126,7 +148,7 @@ function send_slack_notification_rich(webhook_name, varargin)
         for i = 1:length(p.Results.fields)
             field = p.Results.fields{i};
             field_item.type = 'mrkdwn';
-            field_item.text = ['*' field.title '*' newline field.value];
+            field_item.text = fit_block_text(['*' field.title '*' newline field.value], 2000);
             field_list{end+1} = field_item;
         end
 
@@ -156,7 +178,7 @@ function send_slack_notification_rich(webhook_name, varargin)
             end
         end
 
-        error_text.text = error_str;
+        error_text.text = fit_block_text(error_str);
         error_section.text = error_text;
         blocks{end+1} = error_section;
     end
@@ -184,8 +206,38 @@ function send_slack_notification_rich(webhook_name, varargin)
     try
         % Send the POST request to Slack webhook
         webwrite(webhook_url, message_json, options);
+        ok = true;
         fprintf('Rich Slack notification sent successfully to %s\n', webhook_name);
     catch e
         warning('SlackNotification:SendFailed', 'Failed to send rich Slack notification: %s', e.message);
     end
+end
+
+
+function text = fit_block_text(text, max_chars)
+    % Slack rejects a section whose text is over 3000 characters (a field
+    % over 2000), and then the whole message is lost. The text is cut at the
+    % end of a line, so a link (<url|text>) or an entity (&amp;) isn't split;
+    % a long single line is cut before a link or entity it would split.
+    if nargin < 2
+        max_chars = 3000;
+    end
+    if numel(text) <= max_chars
+        return
+    end
+    marker = [newline '_... (truncated)_'];
+    keep = text(1:max_chars - numel(marker));
+    line_end = find(keep == newline, 1, 'last');
+    if ~isempty(line_end) && line_end > numel(keep) / 2
+        keep = keep(1:line_end - 1);
+    else
+        % A link <...> or an entity &...; left open at the end is dropped.
+        for pair = {'<', '>'; '&', ';'}'
+            opened = find(keep == pair{1}, 1, 'last');
+            if ~isempty(opened) && ~any(keep(opened:end) == pair{2})
+                keep = keep(1:opened - 1);
+            end
+        end
+    end
+    text = [keep marker];
 end
