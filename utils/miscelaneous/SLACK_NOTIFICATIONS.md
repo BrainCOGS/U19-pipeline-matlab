@@ -129,9 +129,15 @@ one message says when the list is empty. The check looks at cup for each
 session, so it runs once a day (the list goes by session date, so it only grows
 from one day to the next), and again on the next run only if Slack didn't
 accept its message. At most 120 s are spent on cup, newest sessions first, and
-the rest show as path unknown. Runs aborted before a file was saved have no
-file anywhere; they are listed under "behavior file not on cup" until someone
-flags them `invalid_session`. There is no age limit:
+the rest show as path unknown. Runs aborted before a file
+was saved are flagged `invalid_session` by the rig's copy job, the only place
+that sees both the rig and cup: only when the session is unfinished, was never
+ingested, ran before yesterday, and has no file on the rig or on cup while the
+behavior folder on cup (`BehaviorRootDataDir`) is reachable and holds its path,
+and the rig's drive (or share) for the file is there.
+Until then (today and yesterday) the copy job doesn't log them as missing
+files. Any left (the copy job isn't running) are
+listed under "behavior file not on cup". There is no age limit:
 the pipeline retries these sessions for ever, finished or not (the rig sets
 `is_finished` only after its own insert succeeds, so a saved session can be
 unfinished), and one stays in the message until it is ingested or flagged by

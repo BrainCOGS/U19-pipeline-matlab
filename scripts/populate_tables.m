@@ -96,7 +96,8 @@ populate_errors = populate_and_collect_errors(populate_errors, 'behavior.TowersS
 
 % Sessions still without records 3 days after they ran (e.g. the behavior file
 % never reached cup) go to automation_pipeline_error_notification in one
-% message, at most once a day. Nothing flags them bad any more.
+% message, at most once a day. Nothing flags them bad any more (only runs
+% aborted before saving, by the rig's copy job).
 try
     report_sessions_missing_records(@find_sessions_missing_records);
 catch err

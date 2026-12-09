@@ -67,6 +67,11 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'scripts/copy_behavior_files/copy_remote_behavior_files.m'};
             for i = 1:numel(files)
                 code = TestScheduledTaskScripts.source(files{i});
+                if contains(files{i}, 'copy_remote_behavior_files')
+                    % Only runs aborted before saving, in their own branch
+                    % (TestAbortedRunFlagging).
+                    code = regexprep(code, 'elseif session_date <= latest_aborted\s*\n.*?\n    end', '');
+                end
                 testCase.verifyEmpty(regexp(code, ...
                     'update\s*\([^;\n]*''(is_bad_session|invalid_session)''', 'once'), ...
                     sprintf('%s still flags sessions whose file is missing', files{i}));

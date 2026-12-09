@@ -20,9 +20,11 @@ function missing = find_sessions_missing_records()
 %   for ever, so they stay in the alert until they are ingested or flagged,
 %   rather than being retried with nobody told.
 %
-%   Runs aborted before ViRMEn saved a file have no file on the rig nor on
-%   cup. They are listed, under 'behavior file not on cup', until someone
-%   flags them invalid_session.
+%   Runs aborted before ViRMEn saved a file are flagged invalid_session by
+%   the rig's copy job, the only place that can see there is no file on the
+%   rig nor on cup. One still here after 3 days (the copy job isn't
+%   running, or couldn't reach cup) is listed, under 'behavior file not on
+%   cup', so someone flags it.
 %
 %   testuser* subjects are left out. At most 120 s are spent looking for
 %   behavior files on cup, newest sessions first; the rest are reported as
