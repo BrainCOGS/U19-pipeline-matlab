@@ -84,11 +84,11 @@ for i=1:length(session_info)
         continue
     end
 
+    % Older sessions are only looked up on cup when they may be aborted runs.
     recent = session_date >= oldest_checked;
     unfinished = ~isempty(behavior_root) && ~session_info(i).is_finished && ...
         ~ismember(session_id(session_info(i)), ingested_ids);
-    maybe_aborted = unfinished && session_date <= latest_aborted;
-    if ~(recent || maybe_aborted)
+    if ~recent && ~unfinished
         continue
     end
     try
@@ -106,14 +106,19 @@ for i=1:length(session_info)
     % it is there: a disconnected D: or share isn't "no file on the rig".
     flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root) && ...
         local_root_reachable(session_info(i).local_path_behavior_file);
-    can_flag = flaggable && session_date <= latest_aborted;
-    if ~(recent || can_flag)
+    if ~recent && ~flaggable
         continue
     end
     if ~isempty(new_remote_file) && isfile(new_remote_file)
         continue
     end
-    if can_flag
+    % A flaggable run from today or yesterday is most likely aborted too: it
+    % is flagged on a later night if its file is still missing, and not
+    % reported meanwhile.
+    if ~flaggable
+        missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
+            session_info(i).local_path_behavior_file, reason); %#ok<AGROW>
+    elseif session_date <= latest_aborted
         session_key = struct('subject_fullname', session_info(i).subject_fullname, ...
             'session_date', session_info(i).session_date, ...
             'session_number', session_info(i).session_number);
@@ -124,13 +129,6 @@ for i=1:length(session_info)
             missing_files{end+1} = sprintf('%s: %s (aborted run, not flagged: %s)', session_text, ...
                 session_info(i).local_path_behavior_file, err.message); %#ok<AGROW>
         end
-    elseif flaggable
-        % Most likely a run aborted today or yesterday: flagged on a later
-        % night if its file is still missing, and not reported meanwhile.
-        continue
-    elseif recent
-        missing_files{end+1} = sprintf('%s: %s%s', session_text, ...
-            session_info(i).local_path_behavior_file, reason); %#ok<AGROW>
     end
 
 end

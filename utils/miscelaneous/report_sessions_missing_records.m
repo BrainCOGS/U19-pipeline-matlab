@@ -61,8 +61,7 @@ function sent = report_sessions_missing_records(missing, varargin)
     % the next, so once the check (one look at cup per session) ran today it
     % isn't run again until tomorrow.
     if isa(missing, 'function_handle')
-        if ~isempty(last) && dateshift(opt.now, 'start', 'day') == ...
-                dateshift(last.checked_at, 'start', 'day')
+        if dateshift(opt.now, 'start', 'day') == dateshift(last.checked_at, 'start', 'day')
             fprintf('Sessions missing records were already checked today; not checked again.\n');
             return
         end
@@ -72,7 +71,7 @@ function sent = report_sessions_missing_records(missing, varargin)
 
     if isempty(missing)
         fprintf('No sessions missing records\n');
-        if ~isempty(last) && ~isempty(last.ids)
+        if ~isempty(last.ids)
             sent = send(opt, 'title', 'Sessions caught up', 'emoji', ':white_check_mark:', ...
                 'text', sprintf(['No session is missing records any more (%d were in ' ...
                     'the last alert): they were ingested or flagged by hand.'], numel(last.ids)));
@@ -80,7 +79,7 @@ function sent = report_sessions_missing_records(missing, varargin)
                 write_state(opt.state_file, {}, opt.now, opt.now);
             end
         else
-            write_state(opt.state_file, {}, last_sent_at(last), opt.now);
+            write_state(opt.state_file, {}, last.sent_at, opt.now);
         end
         return
     end
@@ -97,8 +96,8 @@ function sent = report_sessions_missing_records(missing, varargin)
     end
 
     days_since = days(dateshift(opt.now, 'start', 'day') - ...
-        dateshift(datetime(last_sent_at(last)), 'start', 'day'));
-    if ~isempty(last) && all(ismember(ids, last.ids)) && days_since < opt.repeat_days
+        dateshift(last.sent_at, 'start', 'day'));
+    if all(ismember(ids, last.ids)) && days_since < opt.repeat_days
         fprintf('No session beyond the alert sent at %s; not sent again.\n', char(last.sent_at));
         write_state(opt.state_file, last.ids, last.sent_at, opt.now);
         return
@@ -113,27 +112,10 @@ end
 
 
 function ok = send(opt, varargin)
-% True only when Slack accepted the message: send_slack_notification_rich
-% warns instead of throwing, so its result is what says it was delivered.
-    try
-        ok = isequal(opt.slack_fn(opt.webhook_name, varargin{:}), true);
-        reason = 'Slack did not accept it (see the warning above)';
-    catch err
-        ok = false;
-        reason = err.message;
-    end
+    [ok, reason] = slack_delivered(opt.slack_fn, opt.webhook_name, varargin{:});
     if ~ok
         warning('report_sessions_missing_records:SlackFailed', ...
             'Could not send the sessions missing records to Slack: %s', reason);
-    end
-end
-
-
-function t = last_sent_at(last)
-    if isempty(last)
-        t = NaT;
-    else
-        t = last.sent_at;
     end
 end
 
@@ -191,30 +173,25 @@ end
 
 
 function state = read_state(state_file)
-% Empty when there is no usable state: a file this version didn't write (or
-% edited by hand) only means the alert is sent again.
-    state = [];
+% Nothing sent and nothing checked (NaT) when there is no usable state: a file
+% this version didn't write (or edited by hand) only means the check runs
+% and the alert is sent again.
+    no_state = struct('ids', {{}}, 'sent_at', NaT, 'checked_at', NaT);
+    state = no_state;
     try
         if exist(state_file, 'file')
             data = load(state_file, 'state');
             state = data.state;
-            if ~(isstruct(state) && isscalar(state) && isfield(state, 'ids') && ...
-                    iscellstr(state.ids) && isfield(state, 'sent_at') && ...
-                    isa(state.sent_at, 'datetime') && isscalar(state.sent_at))
+            is_time = @(t) isa(t, 'datetime') && isscalar(t);
+            if ~(isstruct(state) && isscalar(state) && ...
+                    all(isfield(state, {'ids', 'sent_at', 'checked_at'})) && ...
+                    iscellstr(state.ids) && is_time(state.sent_at) && is_time(state.checked_at))
                 error('report_sessions_missing_records:BadState', ...
-                    'it does not hold the ids and time of the last alert');
-            end
-            % A state from before the check time was kept: checked when sent.
-            if ~isfield(state, 'checked_at')
-                state.checked_at = state.sent_at;
-            end
-            if ~(isa(state.checked_at, 'datetime') && isscalar(state.checked_at))
-                error('report_sessions_missing_records:BadState', ...
-                    'it does not hold the time of the last check');
+                    'it does not hold the last alert and check');
             end
         end
     catch err
-        state = [];
+        state = no_state;
         warning('report_sessions_missing_records:StateUnreadable', ...
             'Could not read %s: %s', state_file, err.message);
     end

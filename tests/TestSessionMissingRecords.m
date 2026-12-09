@@ -74,6 +74,23 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
         function fn = recorder(~, calls)
             fn = @(varargin) TestSessionMissingRecords.record_call(calls, varargin{:});
         end
+
+        function fn = local_function(testCase, relative_path, name)
+        % A local function of a file, copied to a temporary folder so the
+        % test can call it.
+            code = strjoin(TestScheduledTaskScripts.read_lines(relative_path), newline);
+            body = regexp(code, ['function [^\n]*= ' name '\(.*?\nend\n'], 'match', 'once');
+            testCase.assertNotEmpty(body, sprintf('%s has no local function %s', relative_path, name));
+            folder = tempname;
+            mkdir(folder);
+            testCase.addTeardown(@() rmdir(folder, 's'));
+            fid = fopen(fullfile(folder, [name '.m']), 'w');
+            fwrite(fid, body);
+            fclose(fid);
+            addpath(folder);
+            testCase.addTeardown(@() rmpath(folder));
+            fn = @(varargin) feval(name, varargin{:});
+        end
     end
 
     methods(Test)
@@ -89,7 +106,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 code = TestSessionMissingRecords.source(files{i});
                 if contains(files{i}, 'copy_remote_behavior_files')
                     % Only runs aborted before saving, in their own branch.
-                    code = regexprep(code, 'if can_flag\s*\n.*?(?=elseif recent)', '');
+                    code = regexprep(code, 'elseif session_date <= latest_aborted\s*\n.*?\n    end', '');
                 end
                 testCase.verifyEmpty(regexp(code, ...
                     'update\s*\([^;\n]*''(is_bad_session|invalid_session)''', 'once'), ...
@@ -105,8 +122,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'scripts/copy_behavior_files/copy_remote_behavior_files.m');
             testCase.verifyNotEmpty(regexp(code, ['unfinished = ~isempty\(behavior_root\) && ' ...
                 '~session_info\(i\)\.is_finished && \.\.\.\s*' ...
-                '~ismember\(session_id\(session_info\(i\)\), ingested_ids\);\s*' ...
-                'maybe_aborted = unfinished && session_date <= latest_aborted;'], 'once'));
+                '~ismember\(session_id\(session_info\(i\)\), ingested_ids\);'], 'once'));
             testCase.verifySubstring(code, 'latest_aborted = datetime(''today'') - days(2);');
             testCase.verifySubstring(code, 'ingested = fetch(to_copy & proj(acquisition.Session));');
             testCase.verifyNotEmpty(regexp(code, ['if isfile\(session_info\(i\)\.local_path_behavior_file\)' ...
@@ -118,10 +134,14 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                 'is_under\(new_remote_file, behavior_root\) && \.\.\.\s*' ...
                 'local_root_reachable\(session_info\(i\)\.local_path_behavior_file\);'], 'once'), ...
                 'a session is flagged while the rig''s drive for its file is missing');
-            testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
-            testCase.verifyNotEmpty(regexp(code, ['if ~\(recent \|\| can_flag\)\s*continue\s*end\s*' ...
-                'if ~isempty\(new_remote_file\) && isfile\(new_remote_file\)\s*continue\s*end\s*if can_flag'], ...
-                'once'), 'cup is looked up for a session that can be neither listed nor flagged');
+            % Only a recent session is listed, and only a flaggable one
+            % before yesterday is flagged; cup isn't looked up for the rest.
+            testCase.verifyNotEmpty(regexp(code, ['if ~recent && ~unfinished\s*continue\s*end'], 'once'));
+            testCase.verifyNotEmpty(regexp(code, ['if ~recent && ~flaggable\s*continue\s*end\s*' ...
+                'if ~isempty\(new_remote_file\) && isfile\(new_remote_file\)\s*continue\s*end\s*' ...
+                'if ~flaggable\s*missing_files\{end\+1\}[^\n]*\n[^\n]*\n\s*' ...
+                'elseif session_date <= latest_aborted'], 'once'), ...
+                'cup is looked up for a session that can be neither listed nor flagged');
             testCase.verifyEqual(numel(regexp(code, 'update\(')), 1);
             testCase.verifyNotEmpty(regexp(code, ['\[~, local_path\] = lab\.utils\.get_path_from_official_dir\(' ...
                 'custom\.BehaviorRootDataDir\);\s*if ~isempty\(local_path\) && isfolder\(local_path\)\s*' ...
@@ -345,7 +365,7 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % Missing files are listed for recent sessions only, finished or
             % not, so the copy job doesn't look for every one ever on cup.
             testCase.verifySubstring(code, 'recent = session_date >= oldest_checked;');
-            testCase.verifyNotEmpty(regexp(code, ['elseif recent\s*missing_files\{end\+1\}'], 'once'), ...
+            testCase.verifyNotEmpty(regexp(code, 'if ~recent && ~flaggable\s*continue', 'once'), ...
                 'the copy job looks for every missing file ever on cup each night');
         end
 
@@ -391,17 +411,16 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % SessionStarted, which the Towers checks use too.
             code = TestSessionMissingRecords.source('schemas/+acquisition/Session.m');
             testCase.verifyNotEmpty(regexp(code, ...
-                'started_task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
-            testCase.verifySubstring(code, 'key.task = started_task;');
+                'key\.task = fetch1\(acquisition\.SessionStarted & struct\(', 'once'));
             % A level the task doesn't have is a clear error (reported until
             % it is added), never a session stored as Towers.
             testCase.verifyNotEmpty(regexp(code, ['if ~exists\(task\.TaskLevelParameterSet & \.\.\.\s*' ...
-                'struct\(''task'', started_task, ''level'', key\.level, ''set_id'', key\.set_id\)\)\s*' ...
+                'struct\(''task'', key\.task, ''level'', key\.level, ''set_id'', key\.set_id\)\)\s*' ...
                 'error\(''acquisition:Session:TaskLevelMissing'''], 'once'));
             testCase.verifyEmpty(strfind(code, 'key.task = ''Towers'''));
-            % The level is known before the task is chosen.
+            % The level is checked once it is known.
             testCase.verifyLessThan(strfind(code, '[key.session_performance, ~, key.level'), ...
-                strfind(code, 'key.task = started_task;'));
+                strfind(code, 'if ~exists(task.TaskLevelParameterSet'));
             code = TestSessionMissingRecords.source('utils/miscelaneous/find_sessions_missing_records.m');
             testCase.verifyNotEmpty(regexp(code, ['towers = acquisition\.Session & ' ...
                 'proj\(started & struct\(''task'', ''Towers''\)\)'], 'once'));
@@ -502,7 +521,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % A state file this version didn't write means sending again,
             % not an error from a report that never throws.
             for bad = {struct('foo', 1), struct('ids', {{}}), 'text', ...
-                       struct('ids', {{'a'}}, 'sent_at', '2026-12-07')}
+                       struct('ids', {{'a'}}, 'sent_at', '2026-12-07'), ...
+                       struct('ids', {{'a'}}, 'sent_at', testCase.T0)}
                 state = bad{1}; %#ok<NASGU>
                 save(testCase.StateFile, 'state');
                 calls = containers.Map();
@@ -558,20 +578,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
         function testIsUnderComparesWholeFolders(testCase)
             % The copy job's prefix test, run on its own: a sibling folder
             % whose name starts the same isn't inside.
-            % The local function is copied to a temporary folder to call it.
-            code = strjoin(TestScheduledTaskScripts.read_lines( ...
-                'scripts/copy_behavior_files/copy_remote_behavior_files.m'), newline);
-            body = regexp(code, 'function under = is_under\(.*?\nend\n', 'match', 'once');
-            testCase.assertNotEmpty(body);
-            folder = tempname;
-            mkdir(folder);
-            testCase.addTeardown(@() rmdir(folder, 's'));
-            fid = fopen(fullfile(folder, 'is_under.m'), 'w');
-            fwrite(fid, body);
-            fclose(fid);
-            addpath(folder);
-            testCase.addTeardown(@() rmpath(folder));
-            is_under = @(varargin) feval('is_under', varargin{:});
+            is_under = testCase.local_function( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m', 'is_under');
             testCase.verifyTrue(is_under('\\cup\braininit\Data\Raw\behavior\u\s\x.mat', ...
                 '\\CUP\braininit\Data\Raw\behavior\'));
             testCase.verifyTrue(is_under('/mnt/cup/braininit/Data/Raw/behavior/u/x.mat', ...
@@ -603,17 +611,6 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             testCase.verifyFalse(report(find_fn, hours(24)));  % held back
             testCase.verifyFalse(report(not_again, hours(30)));
             testCase.verifyEqual(double(calls.Count), 1);
-        end
-
-        function testStateWithoutCheckTimeIsChecked(testCase)
-            % The state file left by the version before this one: checked
-            % when the message was sent.
-            state = struct('ids', {{}}, 'sent_at', testCase.T0); %#ok<NASGU>
-            save(testCase.StateFile, 'state');
-            calls = containers.Map();
-            testCase.verifyWarningFree(@() testCase.report( ...
-                @() TestSessionMissingRecords.must_not_check(), hours(2), ...
-                testCase.recorder(calls)));
         end
 
         function testFollowUpFailuresAreReported(testCase)
@@ -655,19 +652,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
         function testLongSlackTextIsCutAtALineEnd(testCase)
             % Cut text doesn't leave a link or entity half open, and fields
             % keep within Slack's 2000 characters.
-            code = strjoin(TestScheduledTaskScripts.read_lines( ...
-                'utils/miscelaneous/send_slack_notification_rich.m'), newline);
-            body = regexp(code, 'function text = fit_block_text\(.*?\nend\n', 'match', 'once');
-            testCase.assertNotEmpty(body);
-            folder = tempname;
-            mkdir(folder);
-            testCase.addTeardown(@() rmdir(folder, 's'));
-            fid = fopen(fullfile(folder, 'fit_block_text.m'), 'w');
-            fwrite(fid, body);
-            fclose(fid);
-            addpath(folder);
-            testCase.addTeardown(@() rmpath(folder));
-            fit = @(varargin) feval('fit_block_text', varargin{:});
+            fit = testCase.local_function( ...
+                'utils/miscelaneous/send_slack_notification_rich.m', 'fit_block_text');
 
             short = 'short <https://x|link> &amp; text';
             testCase.verifyEqual(fit(short), short);
@@ -680,14 +666,16 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             one_line = [repmat('a', 1, 2978) '&amp;' repmat('c', 1, 100)];
             testCase.verifyEmpty(strfind(fit(one_line), '&'));
             testCase.verifyLessThanOrEqual(numel(fit(repmat('a', 1, 5000), 2000)), 2000);
+            code = TestSessionMissingRecords.source('utils/miscelaneous/send_slack_notification_rich.m');
             testCase.verifySubstring(code, ...
                 'field_item.text = fit_block_text([''*'' field.title ''*'' newline field.value], 2000);');
         end
 
         function testVideoCopyErrorKeepsItsStackTrace(testCase)
             code = TestSessionMissingRecords.source('scripts/copy_video_files/copy_video_files_script.m');
-            testCase.verifySubstring(code, 'copy_errors{end+1} = copy_err;');
-            testCase.verifySubstring(code, 'type_error_info.stack = copy_errors{1}.stack;');
+            testCase.verifyNotEmpty(regexp(code, ...
+                'if isempty\(first_error\)\s*first_error = copy_err;', 'once'));
+            testCase.verifySubstring(code, 'type_error_info.stack = first_error.stack;');
             testCase.verifyNotEmpty(regexp(code, ...
                 'notify_scheduled_task_failure\(task_name, rig, sprintf\([^;]*error_options\{:\}\);', 'once'));
         end
@@ -697,29 +685,20 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
             % likely aborted: it is flagged two nights later, not logged as a
             % missing file meanwhile.
             code = TestSessionMissingRecords.source('scripts/copy_behavior_files/copy_remote_behavior_files.m');
-            testCase.verifySubstring(code, ...
-                'flaggable = unfinished && isempty(reason) && is_under(new_remote_file, behavior_root) && ...');
-            testCase.verifySubstring(code, 'can_flag = flaggable && session_date <= latest_aborted;');
+            % Only sessions that can't be flagged are missing files (and a
+            % flag that failed); a flaggable one from today or yesterday is
+            % neither listed nor flagged.
+            testCase.verifyNotEmpty(regexp(code, 'if ~flaggable\s*missing_files\{end\+1\}', 'once'));
+            testCase.verifyEqual(numel(strfind(code, 'missing_files{end+1}')), 2);
             testCase.verifyNotEmpty(regexp(code, ...
-                'elseif flaggable\s*continue\s*elseif recent\s*missing_files\{end\+1\}', 'once'));
+                'elseif session_date <= latest_aborted\s*session_key = ', 'once'));
         end
 
         function testMissingRigDriveIsNotAnAbortedRun(testCase)
             % A file saved to a drive or share that isn't there tonight
             % (a disconnected D:) isn't "no file on the rig".
-            code = strjoin(TestScheduledTaskScripts.read_lines( ...
-                'scripts/copy_behavior_files/copy_remote_behavior_files.m'), newline);
-            body = regexp(code, 'function reachable = local_root_reachable\(.*?\nend\n', 'match', 'once');
-            testCase.assertNotEmpty(body);
-            folder = tempname;
-            mkdir(folder);
-            testCase.addTeardown(@() rmdir(folder, 's'));
-            fid = fopen(fullfile(folder, 'local_root_reachable.m'), 'w');
-            fwrite(fid, body);
-            fclose(fid);
-            addpath(folder);
-            testCase.addTeardown(@() rmpath(folder));
-            reachable = @(p) feval('local_root_reachable', p);
+            reachable = testCase.local_function( ...
+                'scripts/copy_behavior_files/copy_remote_behavior_files.m', 'local_root_reachable');
             system_drive = getenv('SystemDrive');  % C: on Windows
             if ispc && ~isempty(system_drive)
                 testCase.verifyTrue(reachable([system_drive '\Data\Raw\behavior\x.mat']));
@@ -788,6 +767,8 @@ classdef TestSessionMissingRecords < matlab.unittest.TestCase
                      'schemas/+behavior_subtask/TwolickspoutsSession.m', ...
                      'utils/miscelaneous/report_populate_errors.m', ...
                      'utils/miscelaneous/session_details_failures.m', ...
+                     'utils/miscelaneous/slack_delivered.m', ...
+                     'utils/miscelaneous/devs_slack_mention.m', ...
                      'utils/miscelaneous/notify_scheduled_task_failure.m', ...
                      'utils/miscelaneous/report_schedule_population.m', ...
                      'scripts/populate_schedule_for_tomorrow.m'};

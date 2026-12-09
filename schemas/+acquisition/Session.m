@@ -22,14 +22,10 @@ session_comments=''         : varchar(2048)                 # Text to indicate s
 classdef Session < dj.Imported
     
     properties
-        % Sessions without a readable file are retried every run instead of
-        % being marked invalid, and find_sessions_missing_records keeps
-        % reporting them until they are ingested or flagged by hand. Every
-        % task: any ViRMEn file with log.session is ingested (AirPuffs and
-        % LinearTrack sessions were). Not bounded by is_finished: the rig
-        % sets it only after its own insert succeeds, so a saved session
-        % can be left unfinished. A run aborted before saving costs one
-        % failed file lookup per run until it is flagged invalid_session.
+        % Every session not flagged invalid is retried each run, whatever
+        % its task and is_finished (the rig sets that only after its own
+        % insert succeeds); find_sessions_missing_records reports those
+        % still not ingested after 3 days.
         keySource =  acquisition.SessionStarted & struct('invalid_session', 0);
     end
  
@@ -82,11 +78,8 @@ classdef Session < dj.Imported
                         err.message), err));
                 end
             end
-            % A file that can't be read yet is usually still being copied
-            % from the rig, so the session is tried again on the next run.
-            % It is not marked invalid: find_sessions_missing_records lists
-            % sessions still without records after 3 days, and someone
-            % decides whether they are invalid.
+            % A file that can't be read yet (status 0) is usually still being
+            % copied, so the session is just tried again on the next run.
 
         end
     end
@@ -116,10 +109,8 @@ classdef Session < dj.Imported
             key.stimulus_bank = log.block.stimulusBank;
             % The task the session was started as, not always Towers:
             % AirPuffs and LinearTrack sessions are stored as such, and the
-            % Towers tables take only Towers sessions. Set below, once the
-            % level is known, as (task, level, set_id) must be a
-            % task.TaskLevelParameterSet row.
-            started_task = fetch1(acquisition.SessionStarted & struct( ...
+            % Towers tables take only Towers sessions.
+            key.task = fetch1(acquisition.SessionStarted & struct( ...
                 'subject_fullname', key.subject_fullname, ...
                 'session_date', key.session_date, ...
                 'session_number', key.session_number), 'task');
@@ -138,28 +129,24 @@ classdef Session < dj.Imported
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
 
-            % (task, level, set_id) must be a task.TaskLevelParameterSet row.
-            % It has AirPuffs levels 0-13 (not 8) and LinearTrack level 1;
-            % ingest_task_tables adds only Towers ones. A missing level says
-            % so, instead of the foreign key's error, and the session is
-            % reported until the level is added. It is not stored as Towers:
-            % the Towers tables would then take it as a Towers session.
+            % (task, level, set_id) must be a task.TaskLevelParameterSet row;
+            % ingest_task_tables adds only Towers levels. A missing level is
+            % an error saying so, and the session is reported until the
+            % level is added, rather than stored as Towers, which the Towers
+            % tables would take as a Towers session.
             % Checked against the database on 2026-12-08: every session
             % started since 2021 is Towers, and the 1,385 AirPuffs and
-            % LinearTrack sessions (2019-2020) were already stored with their
-            % own task and have no TowersSession, SessionManipulation or
-            % OptogeneticSession rows. So this changes nothing for the rig's
-            % insert or for the tables restricted to task = "Towers" unless
-            % another task is run again, and then its levels need adding to
-            % task.TaskLevelParameterSet first.
-            key.task = started_task;
+            % LinearTrack sessions (2019-2020) already have their own task
+            % and no TowersSession, SessionManipulation or OptogeneticSession
+            % rows. So this changes nothing for the rig's insert or for the
+            % tables restricted to task = "Towers" until another task is run.
             if ~exists(task.TaskLevelParameterSet & ...
-                    struct('task', started_task, 'level', key.level, 'set_id', key.set_id))
+                    struct('task', key.task, 'level', key.level, 'set_id', key.set_id))
                 error('acquisition:Session:TaskLevelMissing', ...
                     ['Session %s %s #%d: task.TaskLevelParameterSet has no %s level %d ' ...
                      '(set %d); add it and the session is ingested on the next run'], ...
                     key.subject_fullname, key.session_date, key.session_number, ...
-                    started_task, key.level, key.set_id);
+                    key.task, key.level, key.set_id);
             end
 
             %Check for log.animal.protocol in file, not all beh files have it

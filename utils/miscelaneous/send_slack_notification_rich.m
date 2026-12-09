@@ -231,13 +231,12 @@ function text = fit_block_text(text, max_chars)
     if ~isempty(line_end) && line_end > numel(keep) / 2
         keep = keep(1:line_end - 1);
     else
-        open_link = find(keep == '<', 1, 'last');
-        if ~isempty(open_link) && ~any(keep(open_link:end) == '>')
-            keep = keep(1:open_link - 1);
-        end
-        open_entity = find(keep == '&', 1, 'last');
-        if ~isempty(open_entity) && ~any(keep(open_entity:end) == ';')
-            keep = keep(1:open_entity - 1);
+        % A link <...> or an entity &...; left open at the end is dropped.
+        for pair = {'<', '>'; '&', ';'}'
+            opened = find(keep == pair{1}, 1, 'last');
+            if ~isempty(opened) && ~any(keep(opened:end) == pair{2})
+                keep = keep(1:opened - 1);
+            end
         end
     end
     text = [keep marker];

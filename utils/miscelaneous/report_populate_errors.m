@@ -82,7 +82,7 @@ function sent = report_populate_errors(results, varargin)
 
     mention_users = opt.mention_users;
     if isempty(mention_users)
-        mention_users = devs_group();
+        mention_users = devs_slack_mention();
     end
     sent = send(opt, mention_users, 'title', 'populate_tables errors', ...
         'text', text, 'sections', sections, 'emoji', ':x:');
@@ -93,15 +93,8 @@ end
 
 
 function ok = send(opt, mention_users, varargin)
-% True only when Slack accepted the message: send_slack_notification_rich
-% warns instead of throwing, so its result is what says it was delivered.
-    try
-        ok = isequal(opt.slack_fn(opt.webhook_name, varargin{:}, 'mention_users', mention_users), true);
-        reason = 'Slack did not accept it (see the warning above)';
-    catch err
-        ok = false;
-        reason = err.message;
-    end
+    [ok, reason] = slack_delivered(opt.slack_fn, opt.webhook_name, varargin{:}, ...
+        'mention_users', mention_users);
     if ~ok
         warning('report_populate_errors:SlackFailed', ...
             'Could not send the populate errors to Slack: %s', reason);
@@ -129,9 +122,7 @@ function kind = error_kind(err)
 % The root cause's identifier, or without one its message with the numbers
 % taken out: a message can name a date or a count that changes from run to
 % run, and that would make the same failure look new every hour.
-    while ~isempty(err.cause)
-        err = err.cause{1};
-    end
+    err = root_cause(err);
     kind = err.identifier;
     if isempty(kind)
         kind = regexprep(err.message, '\d+', '#');
@@ -145,6 +136,7 @@ function section = step_section(result)
     MAX_MESSAGE = 400;
     errors = result.errors;
     n = numel(errors);
+    % Errors with the same root cause are grouped even if their keys differ.
     roots = arrayfun(@root_message, errors, 'UniformOutput', false);
     [groups, first, idx] = unique(roots, 'stable');
     counts = accumarray(idx(:), 1);
@@ -164,15 +156,20 @@ function section = step_section(result)
         lines{end+1} = sprintf('_... and %d other errors_', numel(groups) - MAX_GROUPS);
     end
     section.title = sprintf('%s: %d failed', result.step, n);
-    section.text = truncate(strjoin(lines, newline), 2900);
+    % send_slack_notification_rich keeps it within Slack's block limit.
+    section.text = strjoin(lines, newline);
+end
+
+
+function err = root_cause(err)
+    while ~isempty(err.cause)
+        err = err.cause{1};
+    end
 end
 
 
 function msg = root_message(err)
-% Errors with the same root cause are grouped even if their keys differ.
-    while ~isempty(err.cause)
-        err = err.cause{1};
-    end
+    err = root_cause(err);
     msg = err.message;
 end
 
@@ -210,16 +207,6 @@ function name = host_name()
     name = strtrim(name);
     if status ~= 0 || isempty(name)
         name = 'unknown host';
-    end
-end
-
-
-function ids = devs_group()
-    ids = {};
-    try
-        ids = {fetch1(lab.SlackGroups & 'group_name="devs"', 'group_id')};
-    catch
-        % Send without the mention.
     end
 end
 
