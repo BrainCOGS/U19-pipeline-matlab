@@ -29,7 +29,8 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
             full_path = fullfile(TestScheduledTaskScripts.repo_root(), relative_path);
             txt = fileread(full_path);
             txt = strrep(txt, sprintf('\r\n'), newline);
-            lines = strsplit(txt, newline);
+            % Keep blank lines, so indices are real line numbers.
+            lines = strsplit(txt, newline, 'CollapseDelimiters', false);
         end
 
         function idx = find_line(lines, pattern)
@@ -229,19 +230,54 @@ classdef TestScheduledTaskScripts < matlab.unittest.TestCase
                 fullfile('scripts', 'call_u19_night_cronjob.sh'), ...
                     '^\s*if ! cd "\$dir" \|\| ! git pull --autostash; then'; ...
                 fullfile('scripts', 'startup_virtual_machine.m'), ...
-                    '^\s*\[status,info\] = system\(''git pull --autostash''\);'};
+                    '^\s*\[status,info\] = system\(''git (--no-pager )?pull --autostash[^'']*''\);'};
             for i = 1:size(checks, 1)
                 lines = TestScheduledTaskScripts.read_lines(checks{i, 1});
                 pull = TestScheduledTaskScripts.find_line(lines, checks{i, 2});
                 testCase.assertNotEmpty(pull, sprintf('%s no longer pulls with --autostash.', checks{i, 1}));
                 after = lines(pull+1:end);
-                find_conflicts = TestScheduledTaskScripts.find_line(after, 'git diff .*--diff-filter=U');
-                restore = TestScheduledTaskScripts.find_line(after, 'git checkout HEAD --');
+                find_conflicts = TestScheduledTaskScripts.find_line(after, 'git (--no-pager )?diff .*--diff-filter=U');
+                restore = TestScheduledTaskScripts.find_line(after, 'git (--no-pager )?checkout HEAD --');
                 testCase.verifyNotEmpty(find_conflicts, sprintf( ...
                     '%s doesn''t look for files left conflicted by the autostash.', checks{i, 1}));
                 testCase.verifyNotEmpty(restore, sprintf( ...
                     '%s doesn''t restore files left conflicted by the autostash.', checks{i, 1}));
             end
+        end
+
+        function testStartupGitCallsNeverWaitForInput(testCase)
+        % On Linux, MATLAB's system() runs commands on a pseudo-terminal
+        % (matlab_helper), so git thinks it is interactive. Under cron TERM is
+        % unset, and `git diff` started less, which stopped at "Press RETURN to
+        % continue" and hung the 04:00 nightly populate before it connected
+        % (MATLAB -> matlab_helper -> git diff --name-only --diff-filter=U ->
+        % less). Every git call startup_virtual_machine.m makes must turn the
+        % pager off, and the pull must not open an editor for a merge message.
+            lines = TestScheduledTaskScripts.read_lines( ...
+                fullfile('scripts', 'startup_virtual_machine.m'));
+            n_git = 0;
+            for i = 1:numel(lines)
+                code = regexprep(lines{i}, '^\s*%.*$', '');
+                commands = regexp(code, 'system\(''([^'']*)''\)', 'tokens');
+                for c = 1:numel(commands)
+                    command = commands{c}{1};
+                    calls = regexp(command, '(?<![\w-])git\s+(\S+)', 'tokens');
+                    for g = 1:numel(calls)
+                        n_git = n_git + 1;
+                        testCase.verifyEqual(calls{g}{1}, '--no-pager', sprintf( ...
+                            ['startup_virtual_machine.m line %d runs "%s" without ' ...
+                             '--no-pager; under cron it can start less and hang.'], ...
+                            i, command));
+                    end
+                    if ~isempty(regexp(command, '(?<![\w-])git\s+(--no-pager\s+)?pull\>', 'once'))
+                        testCase.verifyNotEmpty(regexp(command, '\s--no-edit\>', 'once'), sprintf( ...
+                            ['startup_virtual_machine.m line %d pulls without --no-edit; ' ...
+                             'a merge would open an editor and hang.'], i));
+                    end
+                end
+            end
+            testCase.verifyGreaterThan(n_git, 0, ...
+                'startup_virtual_machine.m no longer calls git through system().');
         end
     end
 end

@@ -13,16 +13,20 @@ rmpath  (genpath(fullfile(virmen_dir, '.git')));
 %pull. If a stashed edit clashes with upstream, git leaves conflict markers and
 %still succeeds, so the conflicted files are put back to the pulled version
 %(the edits stay in git stash) instead of running with conflict markers.
+%On Linux, system() runs commands on a pseudo-terminal, so git thinks it is
+%interactive. Under cron TERM is unset and a paged `git diff` sat forever at
+%less's "Press RETURN to continue" (#118). Every git call here therefore uses
+%--no-pager, and the pull uses --no-edit so a merge never opens an editor.
 cd(u19_pipeline_dir);
 try
-    [status,info] = system('git pull --autostash');
+    [status,info] = system('git --no-pager pull --autostash --no-edit');
     if status ~= 0
         warning('git pull --autostash failed (status %d), using the checked-out code:\n%s', status, info)
     end
-    [~, conflicted] = system('git diff --name-only --diff-filter=U');
+    [~, conflicted] = system('git --no-pager diff --name-only --diff-filter=U');
     if ~isempty(strtrim(conflicted))
-        system('git diff -z --name-only --diff-filter=U | xargs -0 git checkout HEAD --');
-        system('git reset -q');
+        system('git --no-pager diff -z --name-only --diff-filter=U | xargs -0 git --no-pager checkout HEAD --');
+        system('git --no-pager reset -q');
         warning('Local edits conflicted with the pull in:\n%s\nThey were reset to the pulled version; the edits are kept in git stash.', conflicted)
     end
 catch err
