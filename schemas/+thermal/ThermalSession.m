@@ -19,15 +19,15 @@ classdef ThermalSession < dj.Imported
         function makeTuples(self, key)
             
             %Get behavioral file to load
-            data_dir = fetch1(acquisition.SessionStarted & key, 'task', 'new_remote_path_behavior_file');
-            
-            
+            % fetch, not fetch1: read_behavior_file takes the struct with both
+            % fields (fetch1 would keep only the task).
+            data_dir = fetch(acquisition.SessionStarted & key, 'task', 'new_remote_path_behavior_file');
+
+
             %Load behavioral file
             [status, data] = lab.utils.read_behavior_file(key, data_dir);
             if status
                 log = data.log;
-            else
-                disp(['Could not open behavioral file: ', data_dir])
             end
             if status
                 try
@@ -36,7 +36,7 @@ classdef ThermalSession < dj.Imported
                         %Insert Blocks and trails from BehFile (new and old versions)
                         self.insertSessionFromFile(key, log);
                     else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                        disp(['File does not match expected Towers behavioral file: ', data_dir.new_remote_path_behavior_file])
                     end
                 catch err
                     disp(err.message)

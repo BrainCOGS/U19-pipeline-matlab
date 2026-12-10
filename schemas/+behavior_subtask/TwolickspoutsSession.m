@@ -22,8 +22,6 @@ classdef TwolickspoutsSession < dj.Imported
             [status, data] = lab.utils.read_behavior_file(key, data_dir);
             if status
                 log = data.log;
-            else
-                disp(['Could not open behavioral file: ', data_dir.new_remote_path_behavior_file])
             end
             if status
                 try
@@ -32,7 +30,7 @@ classdef TwolickspoutsSession < dj.Imported
                         %Insert Blocks and trails from BehFile (new and old versions)
                         self.insertTwolickspoutsSessionFromFile(key, log);
                     else
-                        disp(['File does not match expected Towers behavioral file: ', data_dir])
+                        disp(['File does not match expected Towers behavioral file: ', data_dir.new_remote_path_behavior_file])
                     end
                 catch err
                     disp(err.message)
