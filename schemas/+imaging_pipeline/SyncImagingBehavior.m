@@ -72,7 +72,10 @@ classdef SyncImagingBehavior < dj.Computed
       [~, order]                    = sort(fileNumber);
       movieFiles                   = cellfun(@(x)(fullfile(fov_directory,x)),movieFiles(order),'uniformoutput',false); % full path
       imagingF                      = struct('movieFile', movieFiles);
-      
+
+      % Files deleted after ingestion are still listed in TiffSplitFile
+      assertTiffFilesExist(movieFiles, fov_directory);
+
       fprintf('==[ SYNCHRONIZATION ]==   %s\n', fov_directory);
       
       empty_sync = 0;
