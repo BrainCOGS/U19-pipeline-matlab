@@ -66,7 +66,14 @@ classdef SessionBlock < dj.Imported
                 block_tuple = key;
                 block_tuple.block = iBlock;
 
-                nTrials = length([log.block(iBlock).trial.choice]);
+                %A block that never ran can store trial as [] instead of
+                %an empty struct
+                trial = log.block(iBlock).trial;
+                if isstruct(trial) && isfield(trial, 'choice')
+                    nTrials = length([trial.choice]);
+                else
+                    nTrials = 0;
+                end
                 for itrial = 1:nTrials
                     trial_tuple = block_tuple;
                     trial_tuple.trial_idx = itrial;

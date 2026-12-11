@@ -124,6 +124,18 @@ classdef TestSessionBlockInsert < matlab.unittest.TestCase
             testCase.verifyEmpty(inserted.trials);
         end
 
+        function block_trial_saved_as_double(testCase)
+            % A block that never ran can store trial as [] (a double), not
+            % an empty struct. It counts as a block without trials.
+            key = TestSessionBlockInsert.sessionKey('efonseca_ef932');
+            log = TestSessionBlockInsert.behaviorLog([2 0]);
+            log.block(2).trial = [];
+            inserted = TestSessionBlockInsert.runInsert(key, log);
+
+            testCase.verifyEqual([inserted.blocks{1}.is_bad_block], [0 1]);
+            testCase.verifyEqual([inserted.trials{1}.trial_idx], 1:2);
+        end
+
         function test_users_get_no_trials(testCase)
             key = TestSessionBlockInsert.sessionKey('testuser_1234');
             inserted = TestSessionBlockInsert.runInsert(key, TestSessionBlockInsert.behaviorLog([2 3]));
