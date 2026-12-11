@@ -32,20 +32,23 @@ classdef Session < dj.Imported
             [status, data] = lab.utils.read_behavior_file(key);
             
             if status
-                try
-                    %Check if it is a real behavioral file
-                    if isfield(data,'log') && isfield(data.log, 'session')
-                        log = data.log;
-                        self.insertSessionFromFile_Towers(key, log);
-                    else
-                        disp(['File does not match expected Towers behavioral file: ', acqsession_file])
+                %Check if it is a real behavioral file
+                if isfield(data,'log') && isfield(data.log, 'session')
+                    %Errors are thrown, not printed, so populate returns the
+                    %failed key and populate_tables reports it to Slack.
+                    try
+                        self.insertSessionFromFile_Towers(key, data.log)
+                    catch err
+                        throw(addCause(MException('acquisition:Session:InsertFailed', ...
+                            'Could not insert session %s %s #%d: %s', ...
+                            key.subject_fullname, key.session_date, key.session_number, ...
+                            err.message), err));
                     end
-                catch err
-                    disp(err.message)
-                    sprintf('Error in here: %s, %s, %d',err.stack(1).file, err.stack(1).name, err.stack(1).line )
+                else
+                    fprintf('File does not match expected Towers behavioral file for session %s %s #%d\n', ...
+                        key.subject_fullname, key.session_date, key.session_number)
                 end
-                
-                
+
             else
                 days_from_session = days(datetime('now') - datetime(key.session_date));
                 if days_from_session > 3
@@ -88,19 +91,7 @@ classdef Session < dj.Imported
             %Get session_performance
             [key.session_performance, ~, key.level, key.stimulus_bank] = self.getSessionPerformance(log.block);
  
-            %Check for log.animal.protocol in file, not all beh files have it
-            if isstruct(log.animal) && isfield(log.animal, 'protocol')
-                protocol3 = func2str(log.animal.protocol);
-            else
-                protocol3 = '';
-            end
- 
-            %Prepare session_protocol
-            session_protocol = [ func2str(log.version.code) '.m' ' ', ...
-                log.version.name '.mat' ' ', ...
-                protocol3];
- 
-            key.session_protocol = session_protocol;
+            key.session_protocol = lab.utils.session_protocol(log);
  
             %Get commit version of session
             if isfield(log.version, 'repository')
@@ -137,33 +128,15 @@ classdef Session < dj.Imported
             %and insert this session:
             insert(acquisition.Session, key)
  
-            %Update water earned from behavioral file
-            water_earned_key = struct();
-            water_earned_key.subject_fullname = key.subject_fullname;
-            water_earned_key.session_date = key.session_date;
-            updateWaterEarnedFromFile(action.WaterAdministration, water_earned_key, log);
-            water_earned_ind_key = struct();
-            water_earned_ind_key.subject_fullname = key.subject_fullname;
-            updateIndividualWaterEarnedFromFile(action.WaterAdministrationIndividual, water_earned_ind_key, log);
- 
-            %Insert sessionManipulation if present
-            session_key = struct();
-            session_key.subject_fullname = key.subject_fullname;
-            session_key.session_date     = key.session_date;
-            session_key.session_number   = key.session_number;
-            insertSessionManipulation(acquisition.SessionManipulation, session_key, log);
-            insertSessionSubtask(acquisition.SessionSubtask, session_key, log);
- 
-            if isfield(log.animal, 'pupillometry_video_acq_struct')
-                insertSessionVideo(acquisition.SessionVideo, ...
-                    session_key,'pupillometry', ...
-                    log.animal.pupillometry_video_acq_struct.local_video_name, ...
-                    log.animal.pupillometry_video_acq_struct.remote_video_name)
-            elseif isfield(log.animal, 'video_acq_struct')
-                 insertSessionVideo(acquisition.SessionVideo, ...
-                    session_key,log.animal.video_acq_struct.video_type, ...
-                    log.animal.video_acq_struct.local_video_name, ...
-                    log.animal.video_acq_struct.remote_video_name)
+            %Follow-up records. A failure here is a warning, not an error,
+            %so the Session row above is kept (populate would roll it back).
+            %Reporting and retrying them is BrainCOGS/U19-pipeline-matlab#110.
+            try
+                self.insertFollowUpRecords(key, log)
+            catch err
+                warning('acquisition:Session:FollowUpFailed', ...
+                    'Session %s %s #%d was inserted, but a follow-up record failed: %s', ...
+                    key.subject_fullname, key.session_date, key.session_number, err.message);
             end
 
             
@@ -208,6 +181,13 @@ classdef Session < dj.Imported
             update(acquisition.Session & key, 'num_trials', num_trials)
             update(acquisition.Session & key, 'num_trials_try', num_trials_try)
  
+            self.insertFollowUpRecords(key, log)
+            
+        end
+ 
+        function insertFollowUpRecords(~, key, log)
+            % Water earned, manipulations, subtasks and videos of a session
+            % from its behavioral file
             %Update water earned from behavioral file
             water_earned_key = struct();
             water_earned_key.subject_fullname = key.subject_fullname;
@@ -216,7 +196,6 @@ classdef Session < dj.Imported
             water_earned_ind_key = struct();
             water_earned_ind_key.subject_fullname = key.subject_fullname;
             updateIndividualWaterEarnedFromFile(action.WaterAdministrationIndividual, water_earned_ind_key, log);
-            %updateIndividualWaterEarnedFromFile(action.WaterAdministrationIndividual, log);
  
             %Insert sessionManipulation if present
             session_key = struct();
@@ -237,9 +216,8 @@ classdef Session < dj.Imported
                     log.animal.video_acq_struct.local_video_name, ...
                     log.animal.video_acq_struct.remote_video_name)
             end
-            
         end
- 
+
         function [session_performance, num_trials, level, stimulus_bank] = getSessionPerformance(self, block)
             % Calculate SessionPerformance for session
             % Inputs
