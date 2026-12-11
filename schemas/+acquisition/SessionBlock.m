@@ -53,34 +53,11 @@ classdef SessionBlock < dj.Imported
             % key  = behavior.TowersSession key (subject_fullname, date, session_no)
             % log  = behavioral file as stored in Virmen
             
-            total_trials = 0;
-            for iBlock = 1:length(log.block)
-                block_tuple = key;
-                block_tuple.block = iBlock;
-                
-                %Concatenate info from all blocks before insert
-                block_struct(iBlock) = block_tuple;
-                
-                nTrials = length([log.block(iBlock).trial.choice]);
-                for itrial = 1:nTrials
-                    trial_tuple = block_tuple;
-                    trial_tuple.trial_idx = itrial;
-                    
-                    %Concatenate info from all trials before insert
-                    total_trials = total_trials + 1;
-                    trial_struct(total_trials) = trial_tuple;
-                    
-                end
-                
-            end
+            [block_struct, trial_struct] = lab.utils.session_block_rows(key, log);
 
-            if nTrials == 0
-                block_struct.is_bad_block = 1;
-            end
-            
             %Single insert for all session
             self.insert(block_struct);
-            if ~startsWith(block_struct(1).subject_fullname, 'testuser')
+            if ~isempty(trial_struct) && ~startsWith(key.subject_fullname, 'testuser')
                 insert(acquisition.SessionBlockTrial, trial_struct)
             end
             
