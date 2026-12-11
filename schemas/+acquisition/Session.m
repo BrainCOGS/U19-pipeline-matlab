@@ -141,33 +141,42 @@ classdef Session < dj.Imported
             %and insert this session:
             insert(acquisition.Session, key)
  
-            %Update water earned from behavioral file
-            water_earned_key = struct();
-            water_earned_key.subject_fullname = key.subject_fullname;
-            water_earned_key.session_date = key.session_date;
-            updateWaterEarnedFromFile(action.WaterAdministration, water_earned_key, log);
-            water_earned_ind_key = struct();
-            water_earned_ind_key.subject_fullname = key.subject_fullname;
-            updateIndividualWaterEarnedFromFile(action.WaterAdministrationIndividual, water_earned_ind_key, log);
+            %Follow-up records. A failure here is a warning, not an error,
+            %so the Session row above is kept (populate would roll it back).
+            %Reporting and retrying them is BrainCOGS/U19-pipeline-matlab#110.
+            try
+                %Update water earned from behavioral file
+                water_earned_key = struct();
+                water_earned_key.subject_fullname = key.subject_fullname;
+                water_earned_key.session_date = key.session_date;
+                updateWaterEarnedFromFile(action.WaterAdministration, water_earned_key, log);
+                water_earned_ind_key = struct();
+                water_earned_ind_key.subject_fullname = key.subject_fullname;
+                updateIndividualWaterEarnedFromFile(action.WaterAdministrationIndividual, water_earned_ind_key, log);
  
-            %Insert sessionManipulation if present
-            session_key = struct();
-            session_key.subject_fullname = key.subject_fullname;
-            session_key.session_date     = key.session_date;
-            session_key.session_number   = key.session_number;
-            insertSessionManipulation(acquisition.SessionManipulation, session_key, log);
-            insertSessionSubtask(acquisition.SessionSubtask, session_key, log);
+                %Insert sessionManipulation if present
+                session_key = struct();
+                session_key.subject_fullname = key.subject_fullname;
+                session_key.session_date     = key.session_date;
+                session_key.session_number   = key.session_number;
+                insertSessionManipulation(acquisition.SessionManipulation, session_key, log);
+                insertSessionSubtask(acquisition.SessionSubtask, session_key, log);
  
-            if isfield(log.animal, 'pupillometry_video_acq_struct')
-                insertSessionVideo(acquisition.SessionVideo, ...
-                    session_key,'pupillometry', ...
-                    log.animal.pupillometry_video_acq_struct.local_video_name, ...
-                    log.animal.pupillometry_video_acq_struct.remote_video_name)
-            elseif isfield(log.animal, 'video_acq_struct')
-                 insertSessionVideo(acquisition.SessionVideo, ...
-                    session_key,log.animal.video_acq_struct.video_type, ...
-                    log.animal.video_acq_struct.local_video_name, ...
-                    log.animal.video_acq_struct.remote_video_name)
+                if isfield(log.animal, 'pupillometry_video_acq_struct')
+                    insertSessionVideo(acquisition.SessionVideo, ...
+                        session_key,'pupillometry', ...
+                        log.animal.pupillometry_video_acq_struct.local_video_name, ...
+                        log.animal.pupillometry_video_acq_struct.remote_video_name)
+                elseif isfield(log.animal, 'video_acq_struct')
+                     insertSessionVideo(acquisition.SessionVideo, ...
+                        session_key,log.animal.video_acq_struct.video_type, ...
+                        log.animal.video_acq_struct.local_video_name, ...
+                        log.animal.video_acq_struct.remote_video_name)
+                end
+            catch err
+                warning('acquisition:Session:FollowUpFailed', ...
+                    'Session %s %s #%d was inserted, but a follow-up record failed: %s', ...
+                    key.subject_fullname, key.session_date, key.session_number, err.message);
             end
 
             

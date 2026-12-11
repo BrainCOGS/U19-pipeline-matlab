@@ -9,7 +9,7 @@ function txt = log_value_text(value)
 %   single-row char, so it can be concatenated with other text:
 %     - '' for empty values
 %     - the name of a function handle
-%     - a char row or a string as is
+%     - a char vector (row or column) or a string as is
 %     - a cell of names, a string array or a multi-row char joined with ','
 %     - a number or logical as text ('3', '[1 2]', 'true')
 %   Any other type is an error (lab:utils:log_value_text:UnsupportedType).
@@ -18,9 +18,9 @@ function txt = log_value_text(value)
         txt = '';
     elseif isa(value, 'function_handle')
         txt = func2str(value);
-    elseif ischar(value) && isrow(value)
-        txt = value;
-    elseif ischar(value)
+    elseif ischar(value) && isvector(value)
+        txt = value(:).';
+    elseif ischar(value) && ismatrix(value)
         txt = strjoin(cellstr(value), ',');
     elseif isstring(value) || iscell(value)
         parts = cell(1, numel(value));

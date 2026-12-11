@@ -18,6 +18,9 @@ classdef TestSessionProtocol < matlab.unittest.TestCase
             lines = splitlines(fileread(fullfile(repo, 'schemas', '+acquisition', 'Session.m')));
             first = find(contains(lines, '%Check for log.animal.protocol'), 1);
             last  = find(contains(lines, 'key.session_protocol = session_protocol;'), 1);
+            assert(~isempty(first) && ~isempty(last) && first < last, ...
+                'TestSessionProtocol:markers', ...
+                'The session_protocol lines were not found in Session.m; update the markers in this test');
             body  = strjoin(lines(first:last), newline);
             key   = struct();
             eval(body);
@@ -75,11 +78,30 @@ classdef TestSessionProtocol < matlab.unittest.TestCase
             testCase.verifyEqual(lab.utils.log_value_text({'a', 'bc'}), 'a,bc');
             testCase.verifyEqual(lab.utils.log_value_text(["a", "bc"]), 'a,bc');
             testCase.verifyEqual(lab.utils.log_value_text(['ab'; 'cd']), 'ab,cd');
+            testCase.verifyEqual(lab.utils.log_value_text(('abc').'), 'abc');
+            testCase.verifyError(@() lab.utils.log_value_text(repmat('a', 2, 2, 2)), ...
+                'lab:utils:log_value_text:UnsupportedType');
             testCase.verifyEqual(lab.utils.log_value_text(3), '3');
             testCase.verifyEqual(lab.utils.log_value_text([1 2]), '[1 2]');
             testCase.verifyEqual(lab.utils.log_value_text(true), 'true');
             testCase.verifyError(@() lab.utils.log_value_text(struct('a', 1)), ...
                 'lab:utils:log_value_text:UnsupportedType');
+        end
+
+        function follow_up_failures_keep_the_session(testCase)
+            % Wiring in Session.m (needs a database to run): errors after the
+            % Session insert are warnings, so populate doesn't roll it back.
+            repo = fileparts(fileparts(mfilename('fullpath')));
+            code = fileread(fullfile(repo, 'schemas', '+acquisition', 'Session.m'));
+            insertAt   = strfind(code, 'insert(acquisition.Session, key)');
+            tryAt      = strfind(code, 'try');
+            followUpAt = strfind(code, 'updateWaterEarnedFromFile(');
+            warnAt     = strfind(code, '''acquisition:Session:FollowUpFailed''');
+            testCase.verifyNumElements(insertAt, 1);
+            testCase.verifyNumElements(warnAt, 1);
+            testCase.verifyTrue(any(tryAt > insertAt(1) & tryAt < followUpAt(1)), ...
+                'The follow-up records must be inside a try after the Session insert');
+            testCase.verifyGreaterThan(warnAt(1), followUpAt(1));
         end
 
         function name_saved_as_cell(testCase)
