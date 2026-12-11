@@ -1,7 +1,7 @@
 classdef TestSessionProtocol < matlab.unittest.TestCase
 % acquisition.Session builds session_protocol from the behavioral file's
-% log.version.code, log.version.name and log.animal.protocol. No database: the
-% lines that build it are read from Session.m and run on synthetic logs.
+% log.version.code, log.version.name and log.animal.protocol, with
+% lab.utils.session_protocol. No database: it runs on synthetic logs.
 %
 % Regression context: populate_tables printed, for three test-user sessions of
 % 2026-09-24 (e.g. testuser_1234_vmr2),
@@ -13,18 +13,7 @@ classdef TestSessionProtocol < matlab.unittest.TestCase
 
     methods (Static)
         function protocol = sessionProtocol(log)
-            % Run the session_protocol lines of insertSessionFromFile_Towers on log.
-            repo  = fileparts(fileparts(mfilename('fullpath')));
-            lines = splitlines(fileread(fullfile(repo, 'schemas', '+acquisition', 'Session.m')));
-            first = find(contains(lines, '%Check for log.animal.protocol'), 1);
-            last  = find(contains(lines, 'key.session_protocol = session_protocol;'), 1);
-            assert(~isempty(first) && ~isempty(last) && first < last, ...
-                'TestSessionProtocol:markers', ...
-                'The session_protocol lines were not found in Session.m; update the markers in this test');
-            body  = strjoin(lines(first:last), newline);
-            key   = struct();
-            eval(body);
-            protocol = key.session_protocol;
+            protocol = lab.utils.session_protocol(log);
         end
 
         function log = behaviorLog(name, protocol)
@@ -89,19 +78,14 @@ classdef TestSessionProtocol < matlab.unittest.TestCase
         end
 
         function follow_up_failures_keep_the_session(testCase)
-            % Wiring in Session.m (needs a database to run): errors after the
-            % Session insert are warnings, so populate doesn't roll it back.
-            repo = fileparts(fileparts(mfilename('fullpath')));
-            code = fileread(fullfile(repo, 'schemas', '+acquisition', 'Session.m'));
-            insertAt   = strfind(code, 'insert(acquisition.Session, key)');
-            tryAt      = strfind(code, 'try');
-            followUpAt = strfind(code, 'updateWaterEarnedFromFile(');
-            warnAt     = strfind(code, '''acquisition:Session:FollowUpFailed''');
-            testCase.verifyNumElements(insertAt, 1);
-            testCase.verifyNumElements(warnAt, 1);
-            testCase.verifyTrue(any(tryAt > insertAt(1) & tryAt < followUpAt(1)), ...
-                'The follow-up records must be inside a try after the Session insert');
-            testCase.verifyGreaterThan(warnAt(1), followUpAt(1));
+            % Wiring in Session.m (needs a database to run): errors from the
+            % follow-up records are warnings, so populate doesn't roll back
+            % the Session insert before them.
+            code = TestPopulateErrorReporting.source('schemas/+acquisition/Session.m');
+            testCase.verifyNotEmpty(regexp(code, ['insert\(acquisition\.Session, key\)\s*' ...
+                'try\s*self\.insertFollowUpRecords\(key, log\)\s*' ...
+                'catch err\s*warning\(''acquisition:Session:FollowUpFailed'''], 'once'));
+            testCase.verifySubstring(code, 'key.session_protocol = lab.utils.session_protocol(log);');
         end
 
         function name_saved_as_cell(testCase)

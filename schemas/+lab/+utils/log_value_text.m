@@ -22,16 +22,10 @@ function txt = log_value_text(value)
         txt = value(:).';
     elseif ischar(value) && ismatrix(value)
         txt = strjoin(cellstr(value), ',');
-    elseif isstring(value) || iscell(value)
-        parts = cell(1, numel(value));
-        for i = 1:numel(value)
-            if iscell(value)
-                parts{i} = lab.utils.log_value_text(value{i});
-            else
-                parts{i} = char(value(i));
-            end
-        end
-        txt = strjoin(parts, ',');
+    elseif iscell(value)
+        txt = strjoin(cellfun(@lab.utils.log_value_text, value(:).', 'UniformOutput', false), ',');
+    elseif isstring(value)
+        txt = char(strjoin(value(:).', ','));
     elseif isnumeric(value) || islogical(value)
         txt = mat2str(value);
     else
